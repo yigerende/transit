@@ -22,3 +22,5 @@ export const saveMonitor = (monitor: Monitor): Promise<Monitor> => request(root 
 export const deleteMonitor = (id: string): Promise<unknown> => request(`${root}/monitors/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const runCheck = (id: string, kind: CheckKind): Promise<unknown> => request(`${root}/monitors/${encodeURIComponent(id)}/run/${kind}`, { method: 'POST' })
 export const getSample = (id: string, token?: string): Promise<Sample> => request(`${token == null ? root : '/embed/group-quality'}/samples/${encodeURIComponent(id)}`, {}, token)
+
+export const saveMonitorOrder = (monitorIds: string[]): Promise<{ saved: boolean }> => request(root + "/order", { method: "PUT", body: JSON.stringify({ monitorIds }) })

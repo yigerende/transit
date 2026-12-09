@@ -30,7 +30,7 @@ func (r *embedMonitorRepository) settings(ctx context.Context, user, workspace s
 	if err != nil {
 		return out, err
 	}
-	err = r.db.QueryRow(ctx, `SELECT title,enabled,token,ARRAY(SELECT id FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND published ORDER BY created_at,id),history_limit FROM embed_group_monitor_boards WHERE user_id=$1 AND admin_account_id=$2`, user, workspace).Scan(&out.Title, &out.Enabled, &out.Token, &out.VisibleMonitorIDs, &out.HistoryLimit)
+	err = r.db.QueryRow(ctx, `SELECT title,enabled,token,ARRAY(SELECT id FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND published ORDER BY sort_order,created_at,id),history_limit FROM embed_group_monitor_boards WHERE user_id=$1 AND admin_account_id=$2`, user, workspace).Scan(&out.Title, &out.Enabled, &out.Token, &out.VisibleMonitorIDs, &out.HistoryLimit)
 	return out, err
 }
 
@@ -87,7 +87,7 @@ func (r *embedMonitorRepository) save(ctx context.Context, m *EmbedMonitor) erro
 	if err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO embed_group_monitors(id,user_id,admin_account_id,config) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET config=EXCLUDED.config WHERE embed_group_monitors.user_id=EXCLUDED.user_id AND embed_group_monitors.admin_account_id=EXCLUDED.admin_account_id`, m.ID, m.UserID, m.WorkspaceID, data)
+	tag, err := tx.Exec(ctx, `INSERT INTO embed_group_monitors(id,user_id,admin_account_id,config,sort_order) VALUES($1,$2,$3,$4,(SELECT COALESCE(MAX(sort_order),0)+1 FROM embed_group_monitors WHERE user_id=$2 AND admin_account_id=$3)) ON CONFLICT(id) DO UPDATE SET config=EXCLUDED.config WHERE embed_group_monitors.user_id=EXCLUDED.user_id AND embed_group_monitors.admin_account_id=EXCLUDED.admin_account_id`, m.ID, m.UserID, m.WorkspaceID, data)
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func (r *embedMonitorRepository) monitor(ctx context.Context, user, workspace, i
 
 func (r *embedMonitorRepository) board(ctx context.Context, user, workspace, title string, public bool) (EmbedMonitorBoard, error) {
 	out := EmbedMonitorBoard{Title: title, Cards: []EmbedMonitorCard{}, UpdatedAt: time.Now()}
-	rows, err := r.db.Query(ctx, `SELECT config FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND (NOT $3 OR published) ORDER BY created_at,id`, user, workspace, public)
+	rows, err := r.db.Query(ctx, `SELECT config FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND (NOT $3 OR published) ORDER BY sort_order,created_at,id`, user, workspace, public)
 	if err != nil {
 		return out, err
 	}
