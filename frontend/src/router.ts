@@ -50,6 +50,12 @@ const routes = [
     meta: { requiresAuth: true },
     children: [
       {
+        path: 'reconciliation',
+        name: 'AdminReconciliation',
+        meta: { requiresWorkspace: true },
+        component: () => import('./modules/admin/views/ReconciliationView.vue'),
+      },
+      {
         path: 'group-quality',
         name: 'AdminGroupQuality',
         meta: { requiresWorkspace: true },

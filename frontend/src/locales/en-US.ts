@@ -1,3 +1,5 @@
+import { reconciliationEn } from './reconciliation'
+
 export default {
   brand: {
     name: '监控探测',
@@ -105,6 +107,7 @@ export default {
     }
   },
   admin: {
+    reconciliation: reconciliationEn,
     layout: {
       toggleLanguage: 'Toggle language',
       toggleTheme: 'Toggle theme',
@@ -115,6 +118,7 @@ export default {
       closeNavigation: 'Close navigation'
     },
     menu: {
+      reconciliation: 'Reconciliation',
       dashboard: 'Dashboard',
       leaderboard: 'Leaderboard',
       lottery: 'Lottery',

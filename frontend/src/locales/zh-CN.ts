@@ -1,3 +1,5 @@
+import { reconciliationZh } from './reconciliation'
+
 export default {
   brand: {
     name: '监控探测',
@@ -105,6 +107,7 @@ export default {
     }
   },
   admin: {
+    reconciliation: reconciliationZh,
     layout: {
       toggleLanguage: '切换语言',
       toggleTheme: '切换主题',
@@ -115,6 +118,7 @@ export default {
       closeNavigation: '关闭导航'
     },
     menu: {
+      reconciliation: '对账',
       dashboard: '仪表盘',
       leaderboard: '排行榜',
       lottery: '抽奖活动',
