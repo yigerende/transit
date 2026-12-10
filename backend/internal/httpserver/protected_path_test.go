@@ -69,3 +69,12 @@ func TestSecurityHeadersForLeaderboardEmbedInvalidTokenDenyFrames(t *testing.T) 
 		t.Fatalf("expected frame denial for invalid token, got %q", got)
 	}
 }
+
+func TestProtectedPathIncludesReconciliation(t *testing.T) {
+	server := &Server{}
+	for _, path := range []string{"/api/reconciliation/state", "/api/reconciliation/report", "/api/reconciliation/settings", "/api/reconciliation/binding", "/api/reconciliation/run", "/api/reconciliation/export"} {
+		if !server.protectedPath(path) {
+			t.Fatalf("billing endpoint is not protected: %s", path)
+		}
+	}
+}

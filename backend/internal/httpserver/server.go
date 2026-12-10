@@ -25,6 +25,7 @@ import (
 	"transithub/backend/internal/modules/lottery"
 	"transithub/backend/internal/modules/mass_email"
 	"transithub/backend/internal/modules/my_sites"
+	"transithub/backend/internal/modules/reconciliation"
 	"transithub/backend/internal/modules/settings"
 	"transithub/backend/internal/modules/system"
 	"transithub/backend/internal/modules/tickets"
@@ -49,6 +50,8 @@ type Server struct {
 	lotteryCancel                  context.CancelFunc
 	lotteryWorker                  *lottery.Worker
 	groupProbeCancel               context.CancelFunc
+	reconciliationCancel           context.CancelFunc
+	reconciliationService          *reconciliation.Service
 }
 
 func New(cfg config.Config, db *pgxpool.Pool, redisClient *redis.Client) *Server {
@@ -306,6 +309,17 @@ func New(cfg config.Config, db *pgxpool.Pool, redisClient *redis.Client) *Server
 	metricsService.StartScheduler(context.Background())
 	dashboard.RegisterRoutes(server.mux, dashboardService, metricsService)
 
+	reconciliationRepo := &reconciliation.Repository{DB: db}
+	if err := reconciliationRepo.EnsureSchema(context.Background()); err != nil {
+		panic(err)
+	}
+	reconciliationService := reconciliation.NewService(reconciliationRepo, mySitesService, upstreamService, adminAccountsService)
+	reconciliation.RegisterRoutes(server.mux, reconciliationService)
+	reconciliationCtx, reconciliationCancel := context.WithCancel(context.Background())
+	server.reconciliationCancel = reconciliationCancel
+	server.reconciliationService = reconciliationService
+	reconciliationService.Start(reconciliationCtx)
+
 	// 系统信息 API：开源版仅保留版本号展示
 	systemService := system.NewService(cfg)
 	system.RegisterRoutes(server.mux, systemService)
@@ -426,6 +440,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.reconciliationCancel != nil {
+		s.reconciliationCancel()
+	}
 	if s.groupProbeCancel != nil {
 		s.groupProbeCancel()
 	}
@@ -439,6 +456,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		s.lotteryWorker.Wait()
+		if s.reconciliationService != nil {
+			s.reconciliationService.Wait()
+		}
 		close(done)
 	}()
 	select {
@@ -453,7 +473,7 @@ func (s *Server) protectedPath(path string) bool {
 	if strings.HasPrefix(path, "/api/group-quality") {
 		return true
 	}
-	return strings.HasPrefix(path, "/api/admin-accounts") || strings.HasPrefix(path, "/api/upstream-sites") || strings.HasPrefix(path, "/api/group-rates") || strings.HasPrefix(path, "/api/group-rate-campaigns") || strings.HasPrefix(path, "/api/my-sites") || strings.HasPrefix(path, "/api/settings") || strings.HasPrefix(path, "/api/dashboard") || strings.HasPrefix(path, "/api/system") || strings.HasPrefix(path, "/api/connection-health") || strings.HasPrefix(path, "/api/tickets") || strings.HasPrefix(path, "/api/leaderboard") || strings.HasPrefix(path, "/api/lottery") || strings.HasPrefix(path, "/api/mass-email")
+	return strings.HasPrefix(path, "/api/reconciliation") || strings.HasPrefix(path, "/api/admin-accounts") || strings.HasPrefix(path, "/api/upstream-sites") || strings.HasPrefix(path, "/api/group-rates") || strings.HasPrefix(path, "/api/group-rate-campaigns") || strings.HasPrefix(path, "/api/my-sites") || strings.HasPrefix(path, "/api/settings") || strings.HasPrefix(path, "/api/dashboard") || strings.HasPrefix(path, "/api/system") || strings.HasPrefix(path, "/api/connection-health") || strings.HasPrefix(path, "/api/tickets") || strings.HasPrefix(path, "/api/leaderboard") || strings.HasPrefix(path, "/api/lottery") || strings.HasPrefix(path, "/api/mass-email")
 }
 
 func (s *Server) setSecurityHeaders(w http.ResponseWriter, r *http.Request) {
