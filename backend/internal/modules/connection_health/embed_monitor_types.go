@@ -24,6 +24,7 @@ type EmbedMonitor struct {
 	GroupName      string     `json:"groupName"`
 	Name           string     `json:"name"`
 	Model          string     `json:"model"`
+	TPSSampleCount int        `json:"tpsSampleCount"`
 	TargetRevision string     `json:"targetRevision,omitempty"`
 	QualityBaseURL string     `json:"qualityBaseUrl"`
 	Enabled        bool       `json:"enabled"`
@@ -44,6 +45,12 @@ func (m EmbedMonitor) check(kind string) EmbedCheck {
 }
 
 func (m *EmbedMonitor) validate() error {
+	if m.TPSSampleCount == 0 {
+		m.TPSSampleCount = 10
+	}
+	if m.TPSSampleCount < 1 || m.TPSSampleCount > 100 {
+		return requestError("TPS 样本数须为 1–100 条")
+	}
 	m.Name, m.Model, m.GroupID = strings.TrimSpace(m.Name), strings.TrimSpace(m.Model), strings.TrimSpace(m.GroupID)
 	m.QualityBaseURL = strings.TrimSpace(m.QualityBaseURL)
 	if m.Name == "" || len(m.Name) > 120 || m.Model == "" || len(m.Model) > 200 || m.GroupID == "" || len(m.GroupID) > 120 {
@@ -106,9 +113,10 @@ type EmbedSample struct {
 }
 
 type EmbedMonitorCard struct {
-	Monitor EmbedMonitor  `json:"monitor"`
-	Jobs    []EmbedJob    `json:"jobs"`
-	History []EmbedSample `json:"history"`
+	TPS     *EmbedTPSResult `json:"tps,omitempty"`
+	Monitor EmbedMonitor    `json:"monitor"`
+	Jobs    []EmbedJob      `json:"jobs"`
+	History []EmbedSample   `json:"history"`
 }
 
 type EmbedMonitorBoard struct {

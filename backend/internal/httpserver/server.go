@@ -315,6 +315,7 @@ func New(cfg config.Config, db *pgxpool.Pool, redisClient *redis.Client) *Server
 	}
 	reconciliationService := reconciliation.NewService(reconciliationRepo, mySitesService, upstreamService, adminAccountsService)
 	reconciliation.RegisterRoutes(server.mux, reconciliationService)
+	embedMonitorService.SetTPSUsageReader(reconciliationService.Client)
 	reconciliationCtx, reconciliationCancel := context.WithCancel(context.Background())
 	server.reconciliationCancel = reconciliationCancel
 	server.reconciliationService = reconciliationService

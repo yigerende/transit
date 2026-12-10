@@ -6,7 +6,7 @@ import { kinds, labels, modeLabels } from './types'
 import { getGroups, getModels, saveMonitor } from './api'
 const props = defineProps<{ monitor: Monitor }>()
 const emit = defineEmits<{ close: []; saved: [monitor: Monitor] }>()
-const form = ref<Monitor>(JSON.parse(JSON.stringify(props.monitor)))
+const form = ref<Monitor>({ ...JSON.parse(JSON.stringify(props.monitor)), tpsSampleCount: props.monitor.tpsSampleCount || 10 })
 const groups = ref<Group[]>([]), models = ref<{ id: string }[]>([])
 const error = ref(''), saving = ref(false), discovering = ref(false), loadingGroups = ref(true)
 const targetChanged = computed(() => !!form.value.id && (form.value.groupId !== props.monitor.groupId || form.value.model.trim() !== props.monitor.model))
@@ -40,6 +40,7 @@ async function save() { saving.value = true; error.value = ''; try { const monit
       <label>探活 / 糖果检测模型<div class="model-input"><input v-model="form.model" list="group-monitor-models" required maxlength="200" :disabled="saving" placeholder="输入或选择模型"><button type="button" :disabled="!form.groupId || discovering || saving" @click="discover">{{ discovering ? '读取中…' : '获取模型' }}</button></div><datalist id="group-monitor-models"><option v-for="model in models" :key="model.id" :value="model.id" /></datalist></label>
       <p class="help">使用所选分组的专用 Key，获取模型或检测时自动获取，没有则创建。分组和模型均可修改。</p>
       <p v-if="targetChanged" class="help" role="status">保存后按新分组和模型重新统计三类检测。原历史保留至超过保留条数，不混入当前图表；旧任务结果不会写入新统计。</p>
+      <label>平均 TPS 日志样本数<input v-model.number="form.tpsSampleCount" type="number" min="1" max="100" required><span class="help">默认 10 条，每个检测项独立设置。读取近 7 天同分组、同模型的最近日志，剔除无有效输出或耗时的记录；每条输出 Token ÷ 总耗时（含首字等待）后取算术平均。结果缓存 60 秒。</span></label>
       <label>API 降智检测地址（可选）<input v-model="form.qualityBaseUrl" type="url" maxlength="2048" placeholder="https://example.com"><span class="help">默认使用工作区地址；需要公开 HTTPS 地址时可单独填写，仍使用原分组 Key。</span></label>
       <label class="switch-label master"><input v-model="form.enabled" type="checkbox">启用本检测项的自动任务<span>关闭后仍可手动检测</span></label>
       <section v-for="kind in kinds" :key="kind" class="check-settings">

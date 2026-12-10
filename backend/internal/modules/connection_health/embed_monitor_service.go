@@ -15,6 +15,7 @@ import (
 )
 
 type EmbedMonitorService struct {
+	tps    *embedTPSCache
 	repo   *embedMonitorRepository
 	health *Service
 }

@@ -129,6 +129,10 @@ func (s *EmbedMonitorService) serveAdmin(w http.ResponseWriter, r *http.Request)
 	if r.PathValue("kind") != "" {
 		status = http.StatusAccepted
 	}
+	if board, ok := out.(EmbedMonitorBoard); ok {
+		s.attachTPS(user, workspace, &board)
+		out = board
+	}
 	httpjson.Write(w, status, out)
 }
 
@@ -159,6 +163,10 @@ func (s *EmbedMonitorService) servePublic(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		embedMonitorError(w, err)
 		return
+	}
+	if board, ok := out.(EmbedMonitorBoard); ok {
+		s.attachTPS(user, workspace, &board)
+		out = board
 	}
 	httpjson.Write(w, 200, out)
 }
