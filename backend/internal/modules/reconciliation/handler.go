@@ -15,6 +15,9 @@ type Handler struct{ Service *Service }
 
 func RegisterRoutes(mux *http.ServeMux, s *Service) {
 	h := &Handler{Service: s}
+	mux.HandleFunc("POST /api/reconciliation/queries", h.querySummary)
+	mux.HandleFunc("GET /api/reconciliation/queries", h.summaryHistory)
+	mux.HandleFunc("GET /api/reconciliation/queries/{id}", h.summaryResult)
 	mux.HandleFunc("GET /api/reconciliation/state", h.state)
 	mux.HandleFunc("GET /api/reconciliation/report", h.report)
 	mux.HandleFunc("GET /api/reconciliation/export", h.export)
@@ -101,6 +104,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 		fail(w, fmt.Errorf("配置格式无效"))
 		return
 	}
+	value.Enabled = false // Manual aggregates only; legacy clients cannot restart log sync.
 	if err := h.Service.Repo.SaveSettings(r.Context(), user, workspace, value); err != nil {
 		fail(w, err)
 		return
@@ -108,16 +112,10 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, value)
 }
 func (h *Handler) run(w http.ResponseWriter, r *http.Request) {
-	user, workspace, ok := h.scope(w, r)
-	if !ok {
+	if _, _, ok := h.scope(w, r); !ok {
 		return
 	}
-	if err := h.Service.Repo.RequestRun(r.Context(), user, workspace); err != nil {
-		fail(w, err)
-		return
-	}
-	h.Service.Wake()
-	respond(w, 202, map[string]bool{"queued": true})
+	respond(w, http.StatusGone, map[string]string{"message": "明细同步已停用，请使用查询并保存获取渠道汇总"})
 }
 func (h *Handler) discover(w http.ResponseWriter, r *http.Request) {
 	user, workspace, ok := h.scope(w, r)

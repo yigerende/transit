@@ -104,3 +104,23 @@ CREATE TABLE IF NOT EXISTS reconciliation_daily_reports (
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(workspace_id,day)
 );
+
+-- On-demand aggregate snapshots. No source usage logs are copied into these rows.
+CREATE TABLE IF NOT EXISTS reconciliation_summary_queries (
+ id bigserial PRIMARY KEY,
+ workspace_id text NOT NULL REFERENCES admin_accounts(id) ON DELETE CASCADE,
+ user_id text NOT NULL,
+ start_day date NOT NULL,
+ end_day date NOT NULL,
+ account_id text NOT NULL DEFAULT '',
+ status text NOT NULL DEFAULT 'queued',
+ requested_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz,
+ finished_at timestamptz,
+ completed integer NOT NULL DEFAULT 0,
+ total integer NOT NULL DEFAULT 0,
+ result jsonb NOT NULL DEFAULT '{"rows":[],"totals":{}}'::jsonb,
+ error text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS reconciliation_summary_workspace ON reconciliation_summary_queries(workspace_id,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS reconciliation_summary_active ON reconciliation_summary_queries(workspace_id) WHERE status IN ('queued','running');

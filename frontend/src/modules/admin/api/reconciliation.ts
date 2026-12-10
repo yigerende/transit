@@ -142,3 +142,17 @@ export async function exportBilling(query: URLSearchParams) {
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+
+export interface AggregateAmount { amount: string | null; requests: number | null; accountCost: string | null; fetchedAt: string; basis: string }
+export interface ChannelSummaryRow {
+ id: string; accounts: Array<{id: string; name: string; groups: string; multiplier: string}>
+ siteId: string; siteName: string; platform: string; keyId: string; keyName: string
+ client: AggregateAmount | null; upstream: AggregateAmount | null
+ profit: string | null; margin: string | null; status: string; error: string; note: string
+}
+export interface SavedSummary {
+ id: number; start: string; end: string; accountId: string; status: string
+ requestedAt: string; startedAt: string | null; finishedAt: string | null; completed: number; total: number; error: string
+ result: { rows: ChannelSummaryRow[]; totals: {revenue: string | null; cost: string | null; profit: string | null; margin: string | null; complete: number; rows: number; estimate: boolean} }
+}

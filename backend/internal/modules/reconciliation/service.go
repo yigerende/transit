@@ -42,11 +42,17 @@ func (s *Service) Wake() {
 	default:
 	}
 }
+
+// Only explicit summary requests are processed. Legacy enabled/requested flags
+// can never restart usage-log synchronization or scheduled source queries.
 func (s *Service) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		ticker := time.NewTicker(15 * time.Second)
+		if _, err := s.Repo.DB.Exec(ctx, `UPDATE reconciliation_summary_queries SET status='interrupted',finished_at=now(),error='服务重启，已保留查询结果；需要时请重新查询' WHERE status='running'`); err != nil {
+			return
+		}
+		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
@@ -55,34 +61,11 @@ func (s *Service) Start(ctx context.Context) {
 			case <-ticker.C:
 			case <-s.wake:
 			}
-			s.tick(ctx)
+			s.tickSummaries(ctx)
 		}
 	}()
 }
 func (s *Service) Wait() { s.wg.Wait() }
-func (s *Service) tick(ctx context.Context) {
-	rows, err := s.Repo.DB.Query(ctx, `SELECT user_id,workspace_id FROM reconciliation_settings WHERE next_run_at<=now() AND ((settings->>'enabled')::boolean OR requested) ORDER BY next_run_at LIMIT 10`)
-	if err != nil {
-		return
-	}
-	type work struct{ user, id string }
-	jobs := []work{}
-	for rows.Next() {
-		var w work
-		if rows.Scan(&w.user, &w.id) == nil {
-			jobs = append(jobs, w)
-		}
-	}
-	rows.Close()
-	for _, w := range jobs {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := s.RunRound(ctx, w.user, w.id); err != nil {
-			log.Printf("[reconciliation] round failed workspace=%s error=%s", w.id, err)
-		}
-	}
-}
 func (s *Service) site(ctx context.Context, user, workspace, id string) (*upstream.Site, error) {
 	site, err := s.Sites.GetSite(ctx, id)
 	if err != nil || site == nil || site.UserID != user || site.AdminAccountID != workspace || site.Session == nil {
