@@ -182,6 +182,17 @@ func (f *fakeRepository) ListDueGroupProbeConfigs(_ context.Context, now time.Ti
 func (f *fakeRepository) SaveGroupProbeConfig(_ context.Context, c GroupProbeConfig) error {
 	f.groupProbeMu.Lock()
 	defer f.groupProbeMu.Unlock()
+	if !c.Enabled {
+		c.NextProbeAt, c.LastProbeAt, c.LastErrorKey = nil, nil, ""
+		events := f.events[:0]
+		for _, event := range f.events {
+			if event.UserID == c.UserID && event.AdminAccountID == c.AdminAccountID && event.ConnectionID == groupProbeTargetID(c.AdminAccountID, c.GroupID) {
+				continue
+			}
+			events = append(events, event)
+		}
+		f.events = events
+	}
 	f.groupProbeConfigs[configTestKey(c.UserID, c.AdminAccountID, c.GroupID)] = c
 	return nil
 }
@@ -244,8 +255,8 @@ func TestGroupProbeSchedulerRepeatsWithoutBrowserRequests(t *testing.T) {
 	c.Enabled = false
 	c.NextProbeAt = nil
 	_ = repo.SaveGroupProbeConfig(ctx, c)
-	if len(repo.events) != 2 {
-		t.Fatal("unexpected number of scheduled probes")
+	if len(repo.events) != 0 {
+		t.Fatal("paused group history was not cleared")
 	}
 	release()
 	select {
@@ -390,5 +401,91 @@ func TestScheduledGroupProbeConcurrentWorkersRunOnlyOnce(t *testing.T) {
 	wg.Wait()
 	if len(repo.events) != 1 {
 		t.Fatalf("got %d probes from duplicate due candidates", len(repo.events))
+	}
+}
+
+func TestGroupProbeDisableClearsInflightResultAndReenableStartsFresh(t *testing.T) {
+	svc, repo, _ := groupConfigTestService(t)
+	ctx := context.Background()
+	input := GroupProbeConfigInput{Model: "model", ProbeMode: ProbeModeArithmetic, IntervalSeconds: 60, Enabled: true}
+	key := "group-secret"
+	input.Key = &key
+	c, err := svc.SaveGroupProbeConfiguration(ctx, "user1", "42", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, finish := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-finish
+		_, _ = w.Write([]byte(`{"object":"response","status":"completed","output":[{"type":"message"}]}`))
+	}))
+	defer server.Close()
+	session := svc.mySites.(fakeMySitesReader).session
+	session.BaseURL = server.URL
+	svc.mySites = fakeMySitesReader{session: session}
+	svc.repo = &serializedGroupProbeRepo{fakeRepository: repo}
+	probeDone := make(chan struct{})
+	go func() { defer close(probeDone); svc.runScheduledGroupProbe(ctx, c) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		close(finish)
+		t.Fatal("probe did not start")
+	}
+	input.Enabled = false
+	input.Key = nil
+	type savedResult struct {
+		config GroupProbeConfig
+		err    error
+	}
+	saved := make(chan savedResult, 1)
+	go func() {
+		result, err := svc.SaveGroupProbeConfiguration(ctx, "user1", "42", input)
+		saved <- savedResult{result, err}
+	}()
+	select {
+	case <-saved:
+		close(finish)
+		t.Fatal("disable bypassed running probe lease")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(finish)
+	<-probeDone
+	result := <-saved
+	if result.err != nil || result.config.Enabled || result.config.LastProbeAt != nil || result.config.NextProbeAt != nil || result.config.LastErrorKey != "" || len(repo.events) != 0 {
+		t.Fatalf("disable left stale result: %+v history=%d", result, len(repo.events))
+	}
+	if result.config.CustomKeyID != "key-7" || result.config.Model != "model" || result.config.ProbeMode != ProbeModeArithmetic {
+		t.Fatal("disable changed saved key/model/mode")
+	}
+	svc.runScheduledGroupProbe(ctx, c)
+	if len(repo.events) != 0 {
+		t.Fatal("stale due candidate repopulated history")
+	}
+	input.Enabled = true
+	enabled, err := svc.SaveGroupProbeConfiguration(ctx, "user1", "42", input)
+	if err != nil || !enabled.Enabled || enabled.LastProbeAt != nil || enabled.LastErrorKey != "" || len(repo.events) != 0 {
+		t.Fatal("reenabled group reused old state", err)
+	}
+}
+
+func TestGroupProbeDisabledLegacyHistoryHidden(t *testing.T) {
+	svc, repo, _ := groupConfigTestService(t)
+	now := time.Now()
+	repo.groupProbeConfigs[configTestKey("user1", "ws1", "42")] = GroupProbeConfig{UserID: "user1", AdminAccountID: "ws1", GroupID: "42", Model: "model", Enabled: false, IntervalSeconds: 60, LastProbeAt: &now, LastErrorKey: "server_error"}
+	repo.events = append(repo.events, ConnectionHealthEvent{ID: "legacy", UserID: "user1", AdminAccountID: "ws1", ConnectionID: groupProbeTargetID("ws1", "42"), Result: "ok", CreatedAt: now})
+	for _, options := range []adminGroupReadOptions{{}, {summary: true}} {
+		groups, err := svc.readAdminGroups(context.Background(), "user1", options)
+		if err != nil || len(groups) != 1 {
+			t.Fatal("read disabled group", err)
+		}
+		g := groups[0]
+		if len(g.RecentProbes) != 0 || g.ProbeConfig == nil || g.ProbeConfig.LastProbeAt != nil || g.ProbeConfig.LastErrorKey != "" {
+			t.Fatal("disabled group still exposes stale status", g)
+		}
+	}
+	if len(repo.events) != 1 {
+		t.Fatal("read-only page deleted stored history")
 	}
 }

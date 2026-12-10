@@ -483,6 +483,11 @@ func (s *Service) readAdminGroups(ctx context.Context, userID string, options ad
 	}
 	for i := range result {
 		if c, ok := byGroup[result[i].ID]; ok {
+			if !c.Enabled {
+				c.LastProbeAt, c.NextProbeAt, c.LastErrorKey = nil, nil, ""
+				result[i].RecentProbes = []GroupProbeSample{}
+				result[i].ProbeHistoryError = ""
+			}
 			result[i].ProbeConfig = &c
 		}
 	}

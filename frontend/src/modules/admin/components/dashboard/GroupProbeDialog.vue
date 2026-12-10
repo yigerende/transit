@@ -5,10 +5,10 @@ import { useI18n } from 'vue-i18n'
 import { Loader2, Save, X } from 'lucide-vue-next'
 import { getGroupProbeConfig, prepareGroupProbe, saveGroupProbeConfig } from '../../api/connectionHealth'
 import { connectionHealthMessageKey } from '../../composables/useConnectionHealth'
-import type { AdminGroupHealth, GroupProbeMode, ManualProbeModelOption } from '../../types/connectionHealth'
+import type { AdminGroupHealth, GroupProbeConfig, GroupProbeMode, ManualProbeModelOption } from '../../types/connectionHealth'
 
 const props = defineProps<{ group: AdminGroupHealth | null; open: boolean }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: [config: GroupProbeConfig] }>()
 const { t, te } = useI18n()
 const prefix = 'admin.connectionHealth.groupProbe'
 const preparing = ref(false)
@@ -116,8 +116,8 @@ const save = async () => {
   saving.value = true
   error.value = ''
   try {
-    await saveGroupProbeConfig(groupId, { model: model.value.trim(), probeMode: probeMode.value, intervalSeconds: Number(intervalSeconds.value), enabled: enabled.value, ...keySelection() })
-    emit('saved')
+    const config = await saveGroupProbeConfig(groupId, { model: model.value.trim(), probeMode: probeMode.value, intervalSeconds: Number(intervalSeconds.value), enabled: enabled.value, ...keySelection() })
+    emit('saved', config)
     if (current === sequence) emit('close')
   } catch (err) {
     if (current === sequence) error.value = err instanceof Error ? err.message : 'admin.connectionHealth.errors.request'
@@ -154,6 +154,7 @@ useEventListener(document, 'keydown', event => {
           <label class="block space-y-2 text-sm"><span>{{ t(`${prefix}.interval`) }}</span><input v-model="intervalSeconds" type="number" min="10" max="86400" step="1" :disabled="busy" class="h-10 w-full rounded-lg border border-border bg-background px-3 outline-none focus:ring-2 focus:ring-primary/30" @keydown.enter="save"></label>
           <p v-if="!validInterval" role="alert" class="text-xs text-destructive">{{ t(`${prefix}.intervalInvalid`) }}</p>
           <label class="flex items-center gap-2 text-sm"><input v-model="enabled" type="checkbox" :disabled="busy || !configured" class="h-4 w-4 accent-primary">{{ t(`${prefix}.enabled`) }}</label>
+          <p v-if="!enabled" class="text-xs leading-5 text-muted-foreground">{{ t(`${prefix}.disableClearsHistory`) }}</p>
         </template>
         <p v-if="error" role="alert" class="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{{ readable(error) }}</p>
         <footer class="flex justify-end gap-2">

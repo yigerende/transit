@@ -113,14 +113,36 @@ func collectGroupProbeConfigs(rows pgx.Rows) ([]GroupProbeConfig, error) {
 }
 
 func (r *Repository) SaveGroupProbeConfig(ctx context.Context, c GroupProbeConfig) error {
-	_, err := r.db.Exec(ctx, `INSERT INTO connection_health_group_probe_configs (`+groupProbeConfigColumns+`)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if !c.Enabled {
+		c.LastProbeAt = nil
+		c.NextProbeAt = nil
+		c.LastErrorKey = ""
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO connection_health_group_probe_configs (`+groupProbeConfigColumns+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT (user_id, admin_account_id, group_id) DO UPDATE SET
 		model=EXCLUDED.model, probe_mode=EXCLUDED.probe_mode, interval_seconds=EXCLUDED.interval_seconds, enabled=EXCLUDED.enabled,
 		next_probe_at=EXCLUDED.next_probe_at, last_probe_at=EXCLUDED.last_probe_at,
 		last_error_key=EXCLUDED.last_error_key, custom_key_id=EXCLUDED.custom_key_id, updated_at=now()`,
 		c.UserID, c.AdminAccountID, c.GroupID, c.Model, c.IntervalSeconds, c.Enabled, c.NextProbeAt, c.LastProbeAt, c.LastErrorKey, c.CustomKeyID, normalizeProbeMode(c.ProbeMode))
-	return err
+	if err != nil {
+		return err
+	}
+	if !c.Enabled {
+		// Settings saves and probes hold the same target lease. Clear only this
+		// gateway group's events after any in-flight probe finishes, atomically
+		// with disabling its schedule; channel events remain independent.
+		_, err = tx.Exec(ctx, `DELETE FROM connection_health_events WHERE user_id=$1 AND admin_account_id=$2 AND connection_id=$3`, c.UserID, c.AdminAccountID, groupProbeTargetID(c.AdminAccountID, c.GroupID))
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *Repository) CompleteGroupProbe(ctx context.Context, c GroupProbeConfig, completed time.Time, errorKey string) error {
@@ -192,7 +214,7 @@ func (s *Service) SaveGroupProbeConfiguration(ctx context.Context, userID, group
 		customKeyID = ""
 	}
 	c := GroupProbeConfig{UserID: userID, AdminAccountID: workspaceID, GroupID: groupID, Model: input.Model, ProbeMode: input.ProbeMode, IntervalSeconds: input.IntervalSeconds, Enabled: input.Enabled, CustomKeyID: customKeyID, HasCustomKey: customKeyID != ""}
-	if previous != nil {
+	if previous != nil && c.Enabled {
 		c.LastProbeAt = previous.LastProbeAt
 		c.LastErrorKey = previous.LastErrorKey
 	}

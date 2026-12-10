@@ -42,6 +42,9 @@ func TestGroupProbeConfigPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err = pool.Exec(ctx, `CREATE TEMP TABLE connection_health_events(id text, connection_id text, user_id text, admin_account_id text)`); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewRepository(pool)
 	legacy, err := repo.GetGroupProbeConfig(ctx, "legacy", "workspace", "42")
 	if err != nil || legacy == nil || legacy.ProbeMode != ProbeModeLight {
@@ -99,10 +102,48 @@ func TestGroupProbeConfigPostgres(t *testing.T) {
 	if err != nil || len(due) != 0 {
 		t.Fatal("future task returned as due")
 	}
+	if _, err = pool.Exec(ctx, `INSERT INTO connection_health_events VALUES
+      ('own','group:workspace:42','user','workspace'),
+      ('channel','sub2api:workspace:42','user','workspace'),
+      ('other-group','group:workspace:99','user','workspace'),
+      ('other-user','group:workspace:42','other','workspace'),
+      ('other-workspace','group:workspace:42','user','other')`); err != nil {
+		t.Fatal(err)
+	}
 	loaded.Enabled = false
 	loaded.NextProbeAt = nil
+	// Deletion failure rolls back the disabled schedule too.
+	if _, err = pool.Exec(ctx, `CREATE FUNCTION pg_temp.reject_group_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test deletion failure'; END $$;
+      CREATE TRIGGER reject_group_delete BEFORE DELETE ON connection_health_events FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_group_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	if repo.SaveGroupProbeConfig(ctx, *loaded) == nil {
+		t.Fatal("expected atomic disable failure")
+	}
+	unchanged, e := repo.GetGroupProbeConfig(ctx, "user", "workspace", "42")
+	if e != nil || !unchanged.Enabled || unchanged.LastProbeAt == nil {
+		t.Fatal("failed clear partially disabled task", e)
+	}
+	if _, err = pool.Exec(ctx, `DROP TRIGGER reject_group_delete ON connection_health_events`); err != nil {
+		t.Fatal(err)
+	}
 	if err = repo.SaveGroupProbeConfig(ctx, *loaded); err != nil {
 		t.Fatal(err)
+	}
+	disabled, e := repo.GetGroupProbeConfig(ctx, "user", "workspace", "42")
+	if e != nil || disabled.LastProbeAt != nil || disabled.NextProbeAt != nil || disabled.LastErrorKey != "" || disabled.CustomKeyID != "17" {
+		t.Fatal("paused state/key wrong", e)
+	}
+	var remaining, own int
+	if err = pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE id='own') FROM connection_health_events`).Scan(&remaining, &own); err != nil || remaining != 4 || own != 0 {
+		t.Fatal("clear crossed group/user/workspace scope", remaining, own, err)
+	}
+	if err = repo.CompleteGroupProbe(ctx, c, now, "late_error"); err != nil {
+		t.Fatal(err)
+	}
+	disabled, _ = repo.GetGroupProbeConfig(ctx, "user", "workspace", "42")
+	if disabled.LastProbeAt != nil || disabled.LastErrorKey != "" {
+		t.Fatal("late completion restored disabled state")
 	}
 	due, err = repo.ListDueGroupProbeConfigs(ctx, now.Add(time.Hour))
 	if err != nil || len(due) != 0 {

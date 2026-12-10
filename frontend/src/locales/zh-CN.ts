@@ -1042,6 +1042,7 @@ export default {
         historyUnavailable: '降智记录暂不可用，请刷新重试。', waiting: '等待后台检测。绿色为通过，红色为答题异常，黄色为检测失败。', enableHint: '开启分组及渠道降智检测后自动记录。',
       },
       groupProbe: {
+        disableClearsHistory: '关闭并保存后，清空本分组的探活历史、状态和延迟，并隐藏探活条。重新开启后从新的探活开始记录；渠道探活和降智检测不受影响。',
         probeMode: '探活方式',
         probeModes: { real_model: '轻量请求（原有方式）', arithmetic: '算术检测（仿 Sub2API 渠道监控）', first_token: '流式首字探测' },
         probeModeHints: {

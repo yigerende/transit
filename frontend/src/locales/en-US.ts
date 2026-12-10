@@ -1042,6 +1042,7 @@ export default {
         historyUnavailable: 'Quality history is unavailable. Refresh to retry.', waiting: 'Waiting for background checks. Green: passed; red: abnormal answer; amber: check failed.', enableHint: 'Enable group and channel quality checks to start recording.',
       },
       groupProbe: {
+        disableClearsHistory: 'Saving with automatic probing off clears this group’s probe history, status and latency and hides its timeline. Enabling it again starts fresh. Channel probes and quality checks are unchanged.',
         probeMode: 'Probe method',
         probeModes: { real_model: 'Lightweight request (original)', arithmetic: 'Arithmetic check (Sub2API monitor style)', first_token: 'Streaming first token' },
         probeModeHints: {
