@@ -155,9 +155,16 @@ func (r *Repository) upstreamReport(ctx context.Context, workspace string, q Rep
 	query := `WITH selected AS (SELECT DISTINCT site_id,key_id FROM reconciliation_accounts WHERE workspace_id=$1 AND eligible AND binding_state='bound' AND ($4='' OR account_id=$4)),
  u AS (SELECT r.site_id,r.key_id,sum(r.amount) amount,count(*) FILTER(WHERE event_type=2) requests FROM reconciliation_records r JOIN reconciliation_sources s USING(workspace_id,source_id) JOIN selected k ON k.site_id=r.site_id AND k.key_id=r.key_id WHERE r.workspace_id=$1 AND s.side='upstream' AND r.day BETWEEN $2::date AND $3::date GROUP BY r.site_id,r.key_id),
  c AS (SELECT r.site_id,r.key_id,sum(r.cost) cost,sum(r.amount) revenue FROM reconciliation_records r JOIN reconciliation_sources s USING(workspace_id,source_id) JOIN reconciliation_accounts a ON a.workspace_id=r.workspace_id AND a.account_id=r.account_id WHERE r.workspace_id=$1 AND s.side='client' AND a.eligible AND r.day BETWEEN $2::date AND $3::date GROUP BY r.site_id,r.key_id),
- a AS (SELECT site_id,key_id,max(key_name) AS key_name,count(*) accounts FROM reconciliation_accounts WHERE workspace_id=$1 AND eligible AND binding_state='bound' GROUP BY site_id,key_id)
- SELECT coalesce(json_agg(t),'[]') FROM (SELECT k.site_id AS id,coalesce(site.name,k.site_id) AS name,site.platform,k.key_id AS "keyId",a.key_name AS "keyName",a.accounts,u.requests,u.amount::text AS "upstreamCost",c.cost::text AS cost,c.revenue::text AS revenue,(c.cost-u.amount)::text AS difference
- FROM selected k LEFT JOIN upstream_sites site ON site.id=k.site_id AND site.admin_account_id=$1 LEFT JOIN u USING(site_id,key_id) LEFT JOIN c USING(site_id,key_id) LEFT JOIN a USING(site_id,key_id) ORDER BY name,k.key_id)t`
+ a AS (SELECT site_id,key_id,max(key_name) AS key_name,count(*) accounts FROM reconciliation_accounts WHERE workspace_id=$1 AND eligible AND binding_state='bound' GROUP BY site_id,key_id),
+ coverage AS (SELECT src.site_id,src.key_id,
+ bool_and(p.complete AND p.error='') AND count(*)=(count(DISTINCT src.source_id)*($3::date-$2::date+1)) AND count(DISTINCT src.side)=2 AS complete
+ FROM reconciliation_sources src JOIN reconciliation_progress p USING(workspace_id,source_id)
+ WHERE src.workspace_id=$1 AND src.active AND p.day BETWEEN $2::date AND $3::date GROUP BY src.site_id,src.key_id)
+ SELECT coalesce(json_agg(t),'[]') FROM (SELECT k.site_id AS id,coalesce(site.name,k.site_id) AS name,site.platform,k.key_id AS "keyId",a.key_name AS "keyName",a.accounts,u.requests,
+ CASE WHEN coverage.complete THEN coalesce(u.amount,0)::text ELSE u.amount::text END AS "upstreamCost",c.cost::text AS cost,c.revenue::text AS revenue,
+ CASE WHEN coverage.complete THEN (coalesce(c.cost,0)-coalesce(u.amount,0))::text ELSE NULL END AS difference,
+ CASE WHEN coverage.complete THEN 'success' ELSE 'running' END AS status
+ FROM selected k LEFT JOIN upstream_sites site ON site.id=k.site_id AND site.admin_account_id=$1 LEFT JOIN u USING(site_id,key_id) LEFT JOIN c USING(site_id,key_id) LEFT JOIN a USING(site_id,key_id) LEFT JOIN coverage USING(site_id,key_id) ORDER BY name,k.key_id)t`
 	var rows []byte
 	if err := r.DB.QueryRow(ctx, query, workspace, q.Start, q.End, q.AccountID).Scan(&rows); err != nil {
 		return nil, err

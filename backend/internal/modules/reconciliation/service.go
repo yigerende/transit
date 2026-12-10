@@ -372,6 +372,11 @@ func (s *Service) RunRound(ctx context.Context, user, workspace string) (resultE
 				pages.Add(1)
 				read.Add(int64(n))
 				if e != nil {
+					// The round budget ends a batch, not the source's availability.
+					// The page transaction has rolled back, so its cursor can resume.
+					if roundCtx.Err() != nil {
+						return
+					}
 					failed.Add(1)
 					failCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 					s.Repo.FailTask(failCtx, workspace, p, e)

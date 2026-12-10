@@ -270,3 +270,33 @@ func TestPostgresNewAPIWindowsOnlyCompleteAtDayBoundary(t *testing.T) {
 		t.Fatal("last window incomplete")
 	}
 }
+func TestPostgresBudgetCancellationResumesWithoutSourceFailure(t *testing.T) {
+	r := integrationRepo(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/api/v1/admin/accounts" {
+			json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"items": []any{map[string]any{"id": 7, "type": "apikey", "name": "A", "schedulable": true, "credentials": map[string]any{"base_url": "http://fixture"}}}, "page_size": 100, "total": 1}})
+			return
+		}
+		<-req.Context().Done()
+	}))
+	defer server.Close()
+	session := upstream.Session{Platform: upstream.PlatformSub2API, BaseURL: server.URL, AccessToken: "fixture"}
+	svc := NewService(r, fixtureSessions{session}, fixtureSites{}, fixtureWorkspaces{})
+	cfg := DefaultSettings()
+	cfg.HistoryDays = 1
+	cfg.RoundSeconds = 5
+	if err := r.SaveSettings(ctx, "u1", "w1", cfg); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(2*time.Second, cancel)
+	defer timer.Stop()
+	if err := svc.RunRound(ctx, "u1", "w1"); err != nil {
+		t.Fatal(err)
+	}
+	var failures int
+	if err := r.DB.QueryRow(context.Background(), `SELECT count(*) FROM reconciliation_progress WHERE error<>''`).Scan(&failures); err != nil || failures != 0 {
+		t.Fatal("budget marked as source failure", err, failures)
+	}
+}

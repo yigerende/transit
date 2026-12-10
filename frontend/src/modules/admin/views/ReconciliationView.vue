@@ -162,6 +162,7 @@ const columns = computed(
         'cost',
         'upstreamCost',
         'difference',
+        'status',
       ],
       exceptions: [
         'time',
