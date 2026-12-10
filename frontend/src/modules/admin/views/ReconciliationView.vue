@@ -21,7 +21,7 @@ import {
 import { useAdminAccounts } from '../composables/useAdminAccounts'
 import {
   defaultReconciliationDraft,
-  isReconciliationTab,
+  resolveReconciliationTab,
   numericDraftFields,
   parseReconciliationDraft,
   reconciliationDateRange,
@@ -39,14 +39,11 @@ const router = useRouter()
 const { t } = useI18n()
 const { currentAccount } = useAdminAccounts()
 const p = 'admin.reconciliation'
-const activeTab = computed<ReconciliationTab>(() =>
-  isReconciliationTab(route.query.tab) ? route.query.tab : 'overview',
-)
+const activeTab = computed<ReconciliationTab>(() => resolveReconciliationTab(route.query.tab))
 const preset = ref<DatePreset>('yesterday')
 const range = reactive(reconciliationDateRange('yesterday'))
 const today = ref(shanghaiDay())
 const validRange = computed(() => validReconciliationRange(range.start, range.end, today.value))
-const scope = ref('scheduled')
 const search = ref('')
 const status = ref('all')
 const onlyLoss = ref(false)
@@ -66,9 +63,11 @@ const metrics = [
   'sourceCoverage',
 ] as const
 const columnsByTab = {
-  groups: [
+  accounts: [
+    'account',
     'group',
     'status',
+    'multiplier',
     'requests',
     'revenue',
     'cost',
@@ -99,11 +98,10 @@ const columnsByTab = {
     'reconciled',
     'action',
   ],
-  channels: [
-    'channel',
+  upstreams: [
     'site',
     'platform',
-    'multiplier',
+    'accounts',
     'requests',
     'cost',
     'actual',
@@ -114,6 +112,7 @@ const columnsByTab = {
   exceptions: [
     'time',
     'issue',
+    'account',
     'group',
     'customer',
     'model',
@@ -124,16 +123,16 @@ const columnsByTab = {
   ],
 } as const
 const tableTab = computed(() =>
-  activeTab.value in columnsByTab ? (activeTab.value as keyof typeof columnsByTab) : 'groups',
+  activeTab.value in columnsByTab ? (activeTab.value as keyof typeof columnsByTab) : 'accounts',
 )
 const columns = computed(() => columnsByTab[tableTab.value])
 const tableHint = computed(
   () =>
     ({
-      groups: 'groupHint',
+      accounts: 'accountHint',
       models: 'modelHint',
       customers: 'customerHint',
-      channels: 'channelHint',
+      upstreams: 'upstreamHint',
       exceptions: 'exceptionHint',
     })[tableTab.value],
 )
@@ -179,7 +178,7 @@ function saveDraft() {
   try {
     localStorage.setItem(
       reconciliationDraftKey(workspaceId.value),
-      JSON.stringify({ version: 1, settings: { ...draft } }),
+      JSON.stringify({ version: 2, settings: { ...draft } }),
     )
     draftMessage.value = 'saved'
   } catch {
@@ -259,13 +258,11 @@ function resetDraft() {
         />
         <span class="zone">{{ t(`${p}.timezone`) }}</span>
       </div>
-      <label class="scope-field"
-        ><Filter :size="15" aria-hidden="true" /><span class="sr-only">{{ t(`${p}.scope`) }}</span
-        ><select v-model="scope">
-          <option value="scheduled">{{ t(`${p}.scheduled`) }}</option>
-          <option value="all">{{ t(`${p}.allGroups`) }}</option>
-        </select></label
-      >
+      <div class="scope-field" :aria-label="t(`${p}.scope`)">
+        <Filter :size="15" aria-hidden="true" />
+        <span>{{ t(`${p}.scope`) }}</span>
+        <strong class="scope-value">{{ t(`${p}.scheduled`) }}</strong>
+      </div>
       <p v-if="!validRange" id="report-date-error" class="field-error" role="alert">
         {{ t(`${p}.invalidDates`) }}
       </p>
@@ -348,9 +345,9 @@ function resetDraft() {
       </div>
       <section class="panel">
         <div class="panel-heading">
-          <h2>{{ t(`${p}.profitByGroup`) }}</h2>
-          <button class="text-button" type="button" @click="setTab('groups')">
-            {{ t(`${p}.viewGroups`) }}<ArrowRight :size="14" aria-hidden="true" />
+          <h2>{{ t(`${p}.profitByAccount`) }}</h2>
+          <button class="text-button" type="button" @click="setTab('accounts')">
+            {{ t(`${p}.viewAccounts`) }}<ArrowRight :size="14" aria-hidden="true" />
           </button>
         </div>
         <div class="table-scroll">
@@ -359,7 +356,9 @@ function resetDraft() {
               <tr>
                 <th
                   v-for="column in [
+                    'account',
                     'group',
+                    'status',
                     'requests',
                     'revenue',
                     'cost',
@@ -376,7 +375,7 @@ function resetDraft() {
             </thead>
             <tbody>
               <tr>
-                <td colspan="7">
+                <td colspan="9">
                   <div class="compact-empty">
                     <FileSearch :size="22" aria-hidden="true" /><span>{{ t(`${p}.noData`) }}</span>
                   </div>
@@ -415,11 +414,14 @@ function resetDraft() {
               :placeholder="t(`${p}.search`)"
               :aria-label="t(`${p}.search`)"
           /></label>
+          <select v-if="activeTab !== 'accounts'" disabled :aria-label="t(`${p}.accountPending`)">
+            <option>{{ t(`${p}.accountPending`) }}</option>
+          </select>
           <select disabled :aria-label="t(`${p}.groupPending`)">
             <option>{{ t(`${p}.groupPending`) }}</option>
           </select>
           <select
-            v-if="activeTab !== 'groups' && activeTab !== 'models'"
+            v-if="activeTab !== 'accounts' && activeTab !== 'models'"
             disabled
             :aria-label="t(`${p}.modelPending`)"
           >
@@ -445,7 +447,7 @@ function resetDraft() {
               {{ t(`${p}.${item}`) }}
             </option>
           </select>
-          <label v-if="activeTab !== 'exceptions' && activeTab !== 'channels'" class="check-field"
+          <label v-if="activeTab !== 'exceptions' && activeTab !== 'upstreams'" class="check-field"
             ><input v-model="onlyLoss" type="checkbox" />{{ t(`${p}.onlyLoss`) }}</label
           >
         </div>
@@ -509,10 +511,8 @@ function resetDraft() {
             <div class="form-fields">
               <label
                 >{{ t(`${p}.scope`)
-                }}<select v-model="draft.scheduledOnly">
-                  <option :value="true">{{ t(`${p}.scheduled`) }}</option>
-                  <option :value="false">{{ t(`${p}.allGroups`) }}</option>
-                </select></label
+                }}<input type="text" :value="t(`${p}.scheduled`)" readonly aria-readonly="true" />
+                <small>{{ t(`${p}.scopeHint`) }}</small></label
               >
               <label
                 >{{ t(`${p}.dailyTime`)
@@ -674,10 +674,10 @@ input[type='date'] {
   @apply text-xs;
 }
 .scope-field {
-  @apply flex items-center gap-2 text-muted-foreground;
+  @apply flex flex-wrap items-center gap-2 text-muted-foreground;
 }
-.scope-field select {
-  @apply text-xs;
+.scope-field .scope-value {
+  @apply min-w-0 rounded-md border border-border bg-card px-3 py-2 text-xs font-normal text-foreground;
 }
 .field-error {
   @apply w-full text-xs text-red-600 dark:text-red-400;
@@ -924,7 +924,7 @@ input[type='checkbox'] {
   .scope-field {
     @apply w-full;
   }
-  .scope-field select {
+  .scope-field .scope-value {
     @apply flex-1;
   }
   .report-tabs {

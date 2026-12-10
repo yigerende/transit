@@ -44,7 +44,7 @@ test('draft roundtrip only retains known, valid settings', () => {
     syncMinutes: 30,
     apiKey: 'must-not-retain',
   }
-  const parsed = api.parseReconciliationDraft(JSON.stringify({ version: 1, settings }))
+  const parsed = api.parseReconciliationDraft(JSON.stringify({ version: 2, settings }))
   assert.equal(parsed.syncMinutes, 30)
   assert.equal('apiKey' in parsed, false)
   assert.throws(() => api.parseReconciliationDraft('{broken'))
@@ -56,7 +56,7 @@ test('reject impossible time, fractional or missing values and insufficient rete
     { dailyTime: '25:00' },
     { syncMinutes: 0 },
     { concurrency: 1.5 },
-    { scheduledOnly: 'false' },
+    { accountScope: 'all_groups' },
     { retentionDays: 1 },
     { historyDays: 100 },
     { batchSize: null },
@@ -68,4 +68,21 @@ test('unknown and array route tabs do not activate a report', () => {
   assert.equal(api.isReconciliationTab('models'), true)
   assert.equal(api.isReconciliationTab(['models']), false)
   assert.equal(api.isReconciliationTab('__proto__'), false)
+})
+
+test('legacy group-scope drafts become schedulable API Key accounts without losing timing preferences', () => {
+  for (const scheduledOnly of [true, false]) {
+    const settings = { ...api.defaultReconciliationDraft(), scheduledOnly, syncMinutes: 30 }
+    delete settings.accountScope
+    const parsed = api.parseReconciliationDraft(JSON.stringify({ version: 1, settings }))
+    assert.equal(parsed.accountScope, 'schedulable_api_keys')
+    assert.equal(parsed.syncMinutes, 30)
+    assert.equal('scheduledOnly' in parsed, false)
+  }
+})
+test('legacy report links resolve to account and upstream pages', () => {
+  assert.equal(api.resolveReconciliationTab('groups'), 'accounts')
+  assert.equal(api.resolveReconciliationTab('channels'), 'upstreams')
+  assert.equal(api.resolveReconciliationTab('accounts'), 'accounts')
+  assert.equal(api.resolveReconciliationTab(['groups']), 'overview')
 })

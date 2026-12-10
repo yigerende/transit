@@ -1,9 +1,9 @@
 export const reconciliationTabs = [
   'overview',
-  'groups',
+  'accounts',
   'models',
   'customers',
-  'channels',
+  'upstreams',
   'exceptions',
   'settings',
 ] as const
@@ -11,7 +11,7 @@ export type ReconciliationTab = (typeof reconciliationTabs)[number]
 export type DatePreset = 'today' | 'yesterday' | 'week' | 'month' | 'custom'
 
 export interface ReconciliationDraft {
-  scheduledOnly: boolean
+  accountScope: 'schedulable_api_keys'
   dailyTime: string
   historyDays: number
   syncMinutes: number
@@ -34,7 +34,7 @@ export const numericDraftFields = [
 
 export function defaultReconciliationDraft(): ReconciliationDraft {
   return {
-    scheduledOnly: true,
+    accountScope: 'schedulable_api_keys',
     dailyTime: '00:30',
     historyDays: 7,
     syncMinutes: 10,
@@ -48,6 +48,12 @@ export function defaultReconciliationDraft(): ReconciliationDraft {
 
 export function isReconciliationTab(value: unknown): value is ReconciliationTab {
   return typeof value === 'string' && reconciliationTabs.includes(value as ReconciliationTab)
+}
+
+export function resolveReconciliationTab(value: unknown): ReconciliationTab {
+  if (value === 'groups') return 'accounts'
+  if (value === 'channels') return 'upstreams'
+  return isReconciliationTab(value) ? value : 'overview'
 }
 
 export function shanghaiDay(now = new Date()): string {
@@ -78,7 +84,7 @@ export function validReconciliationRange(
 
 export function validReconciliationDraft(draft: ReconciliationDraft): boolean {
   return (
-    typeof draft.scheduledOnly === 'boolean' &&
+    draft.accountScope === 'schedulable_api_keys' &&
     /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(draft.dailyTime) &&
     numericDraftFields.every((key) => Number.isSafeInteger(draft[key]) && draft[key] > 0) &&
     draft.retentionDays >= draft.historyDays &&
@@ -89,11 +95,22 @@ export function validReconciliationDraft(draft: ReconciliationDraft): boolean {
 export function parseReconciliationDraft(raw: string | null): ReconciliationDraft {
   if (!raw) return defaultReconciliationDraft()
   const value = JSON.parse(raw)
-  if (!value || value.version !== 1 || !value.settings || typeof value.settings !== 'object')
+  if (
+    !value ||
+    (value.version !== 1 && value.version !== 2) ||
+    !value.settings ||
+    typeof value.settings !== 'object'
+  )
     throw new Error('invalid draft')
   const settings = value.settings as Record<string, unknown>
   const draft = defaultReconciliationDraft()
-  draft.scheduledOnly = settings.scheduledOnly as boolean
+  if (value.version === 1) {
+    if (typeof settings.scheduledOnly !== 'boolean') throw new Error('invalid legacy draft')
+    // Preserve old timing preferences while replacing the obsolete group scope.
+    draft.accountScope = 'schedulable_api_keys'
+  } else {
+    draft.accountScope = settings.accountScope as ReconciliationDraft['accountScope']
+  }
   draft.dailyTime = settings.dailyTime as string
   for (const field of numericDraftFields) draft[field] = settings[field] as number
   if (!validReconciliationDraft(draft)) throw new Error('invalid draft')
