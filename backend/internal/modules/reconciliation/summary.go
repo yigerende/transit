@@ -18,14 +18,15 @@ import (
 )
 
 type SummaryRequest struct {
-	Start     string `json:"start"`
-	End       string `json:"end"`
-	AccountID string `json:"accountId"`
+	BaseQueryID int64  `json:"baseQueryId,omitempty"`
+	Start       string `json:"start"`
+	End         string `json:"end"`
+	AccountID   string `json:"accountId"`
 }
 
 func (q SummaryRequest) validate() error {
 	a, b, err := validateDates(q.Start, q.End)
-	if err != nil || b.Sub(a) >= 31*24*time.Hour || len(q.AccountID) > 120 {
+	if err != nil || b.Sub(a) >= 31*24*time.Hour || len(q.AccountID) > 120 || q.BaseQueryID < 0 || (q.BaseQueryID > 0 && q.AccountID == "") {
 		return errors.New("请选择不超过31天的有效日期范围")
 	}
 	return nil
@@ -70,8 +71,10 @@ type SummaryTotals struct {
 	Estimate bool    `json:"estimate"`
 }
 type SummaryResult struct {
-	Rows   []SummaryRow  `json:"rows"`
-	Totals SummaryTotals `json:"totals"`
+	BaseQueryID      int64         `json:"baseQueryId,omitempty"`
+	RefreshAccountID string        `json:"refreshAccountId,omitempty"`
+	Rows             []SummaryRow  `json:"rows"`
+	Totals           SummaryTotals `json:"totals"`
 }
 type SummaryQuery struct {
 	ID          int64         `json:"id"`
@@ -216,11 +219,41 @@ func (r *Repository) SubmitSummary(ctx context.Context, user, workspace string, 
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "summary-submit:"+workspace); err != nil {
 		return 0, err
 	}
+	var initial = SummaryResult{Rows: []SummaryRow{}}
+	scopeAccount := q.AccountID
+	if q.BaseQueryID > 0 {
+		base, e := scanSummary(tx.QueryRow(ctx, `SELECT `+summaryColumns+` FROM reconciliation_summary_queries WHERE workspace_id=$1 AND user_id=$2 AND id=$3`, workspace, user, q.BaseQueryID))
+		if e != nil {
+			return 0, errors.New("原查询结果不存在或无权访问")
+		}
+		if base.Start != q.Start || base.End != q.End {
+			return 0, errors.New("单独刷新必须沿用原结果的账单日期")
+		}
+		if base.Status == "queued" || base.Status == "running" {
+			return 0, errors.New("原查询尚未结束，请完成后单独刷新")
+		}
+		index := summaryRowIndex(base.Result.Rows, q.AccountID)
+		if index < 0 {
+			return 0, errors.New("该账号不属于原查询结果")
+		}
+		initial.Rows = base.Result.Rows
+		initial.Rows[index].Status = "queued"
+		initial.Rows[index].Error = ""
+		initial.Totals = aggregateTotals(initial.Rows)
+		initial.BaseQueryID = q.BaseQueryID
+		initial.RefreshAccountID = q.AccountID
+		scopeAccount = base.AccountID
+	}
 	var id int64
 	var start, end, account string
-	err = tx.QueryRow(ctx, `SELECT id,start_day::text,end_day::text,account_id FROM reconciliation_summary_queries WHERE workspace_id=$1 AND user_id=$2 AND status IN ('queued','running')`, workspace, user).Scan(&id, &start, &end, &account)
+	var activeResult []byte
+	err = tx.QueryRow(ctx, `SELECT id,start_day::text,end_day::text,account_id,result FROM reconciliation_summary_queries WHERE workspace_id=$1 AND user_id=$2 AND status IN ('queued','running')`, workspace, user).Scan(&id, &start, &end, &account, &activeResult)
 	if err == nil {
-		if start != q.Start || end != q.End || account != q.AccountID {
+		var running SummaryResult
+		if json.Unmarshal(activeResult, &running) != nil {
+			return 0, errors.New("无法读取当前查询状态")
+		}
+		if start != q.Start || end != q.End || account != scopeAccount || running.BaseQueryID != initial.BaseQueryID || running.RefreshAccountID != initial.RefreshAccountID {
 			return 0, errors.New("当前工作区已有查询正在执行，请等待完成")
 		}
 		return id, tx.Commit(ctx)
@@ -228,7 +261,8 @@ func (r *Repository) SubmitSummary(ctx context.Context, user, workspace string, 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO reconciliation_summary_queries(workspace_id,user_id,start_day,end_day,account_id) SELECT $1,$2,$3,$4,$5 FROM admin_accounts WHERE id=$1 AND user_id=$2 RETURNING id`, workspace, user, q.Start, q.End, q.AccountID).Scan(&id)
+	payload, _ := json.Marshal(initial)
+	err = tx.QueryRow(ctx, `INSERT INTO reconciliation_summary_queries(workspace_id,user_id,start_day,end_day,account_id,result) SELECT $1,$2,$3,$4,$5,$6 FROM admin_accounts WHERE id=$1 AND user_id=$2 RETURNING id`, workspace, user, q.Start, q.End, scopeAccount, payload).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -280,8 +314,33 @@ func (r *Repository) saveSummary(ctx context.Context, workspace string, id int64
 	if err != nil {
 		return err
 	}
-	_, err = r.DB.Exec(ctx, `UPDATE reconciliation_summary_queries SET result=$4,status=$5,error=$6,completed=$7,total=$8,finished_at=CASE WHEN $5 IN ('running','queued') THEN NULL ELSE now() END WHERE workspace_id=$1 AND id=$2 AND status=$3`, workspace, id, "running", data, status, msg, completed, len(rows))
+	_, err = r.DB.Exec(ctx, `UPDATE reconciliation_summary_queries SET result=(result-'rows'-'totals')||$4::jsonb,status=$5,error=$6,completed=$7,total=CASE WHEN coalesce(result->>'refreshAccountId','')<>'' THEN 1 ELSE $8 END,finished_at=CASE WHEN $5 IN ('running','queued') THEN NULL ELSE now() END WHERE workspace_id=$1 AND id=$2 AND status=$3`, workspace, id, "running", data, status, msg, completed, len(rows))
 	return err
+}
+func summaryRowIndex(rows []SummaryRow, account string) int {
+	for i, row := range rows {
+		for _, a := range row.Accounts {
+			if a.ID == account {
+				return i
+			}
+		}
+	}
+	return -1
+}
+func sameRefreshGroup(row SummaryRow, group []Account) bool {
+	if len(group) == 0 || len(group) != len(row.Accounts) || row.SiteID != group[0].SiteID || row.KeyID != group[0].KeyID {
+		return false
+	}
+	ids := map[string]bool{}
+	for _, a := range row.Accounts {
+		ids[a.ID] = true
+	}
+	for _, a := range group {
+		if !ids[a.ID] {
+			return false
+		}
+	}
+	return true
 }
 func summaryGroups(accounts []Account, selected string) ([][]Account, error) {
 	groups := map[string][]Account{}
@@ -322,6 +381,7 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 	defer cancel()
 	rows := []SummaryRow{}
 	completed := 0
+	refreshIndex := -1
 	status := "failed"
 	message := ""
 	defer func() {
@@ -332,6 +392,12 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 			status = "partial"
 			message = "查询已超时，已保存返回的汇总；需要时请重新查询"
 		}
+		if refreshIndex >= 0 && refreshIndex < len(rows) && (rows[refreshIndex].Status == "queued" || rows[refreshIndex].Status == "running") && status != "success" {
+			rows[refreshIndex].Status = "partial"
+			rows[refreshIndex].Error = message
+			rows[refreshIndex].Profit = nil
+			rows[refreshIndex].Margin = nil
+		}
 		final, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		_ = s.Repo.saveSummary(final, workspace, id, rows, status, message, completed)
@@ -340,6 +406,16 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 	if err != nil {
 		message = "读取查询任务失败"
 		return
+	}
+	targetAccount := q.AccountID
+	if q.Result.RefreshAccountID != "" {
+		rows = q.Result.Rows
+		targetAccount = q.Result.RefreshAccountID
+		refreshIndex = summaryRowIndex(rows, targetAccount)
+		if refreshIndex < 0 {
+			message = "待刷新账号不在原结果中"
+			return
+		}
 	}
 	cfg, err := s.Repo.Settings(ctx, user, workspace)
 	if err != nil {
@@ -360,9 +436,13 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 		message = "读取账号绑定失败"
 		return
 	}
-	groups, err := summaryGroups(accounts, q.AccountID)
+	groups, err := summaryGroups(accounts, targetAccount)
 	if err != nil {
 		message = err.Error()
+		return
+	}
+	if refreshIndex >= 0 && (len(groups) != 1 || !sameRefreshGroup(rows[refreshIndex], groups[0])) {
+		message = "账号与Key绑定关系已变化，请重新查询该日期全部渠道"
 		return
 	}
 	for _, g := range groups {
@@ -374,7 +454,11 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 		if len(g) > 1 {
 			row.Note = "多个启用账号共用此Key，已合并收入，上游扣费只计算一次。"
 		}
-		rows = append(rows, row)
+		if refreshIndex >= 0 {
+			rows[refreshIndex] = row
+		} else {
+			rows = append(rows, row)
+		}
 	}
 	if err = s.Repo.saveSummary(ctx, workspace, id, rows, "running", "", 0); err != nil {
 		message = "保存查询进度失败"
@@ -387,7 +471,11 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 		if ctx.Err() != nil {
 			return
 		}
-		row := &rows[i]
+		rowIndex := i
+		if refreshIndex >= 0 {
+			rowIndex = refreshIndex
+		}
+		row := &rows[rowIndex]
 		a := g[0]
 		row.Status = "running"
 		amounts := []*string{}

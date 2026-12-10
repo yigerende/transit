@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -335,5 +336,114 @@ func TestPostgresSummarySharedKeyAndSourceFailures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresRowRefreshPreservesSnapshotAndOnlyQueriesSelectedChannel(t *testing.T) {
+	r := integrationRepo(t)
+	ctx := context.Background()
+	calls := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls = append(calls, req.URL.Path+"?"+req.URL.RawQuery)
+		switch req.URL.Path {
+		case "/api/v1/admin/accounts":
+			w.Write([]byte(`{"data":{"items":[{"id":7,"name":"A","type":"apikey","schedulable":true,"credentials":{"base_url":"http://fixture"}},{"id":8,"name":"B","type":"apikey","schedulable":true,"credentials":{"base_url":"http://fixture"}}],"page_size":100,"total":2}}`))
+		case "/api/v1/keys":
+			w.Write([]byte(`{"data":{"items":[{"id":9,"name":"K9"},{"id":10,"name":"K10"}],"page_size":100,"total":2}}`))
+		case "/api/v1/admin/usage/stats":
+			if req.URL.Query().Get("account_id") != "7" {
+				t.Error("unrelated channel queried")
+			}
+			w.Write([]byte(`{"data":{"total_actual_cost":3,"total_requests":10}}`))
+		case "/api/v1/usage/stats":
+			if req.URL.Query().Get("api_key_id") != "9" {
+				t.Error("unrelated upstream key queried")
+			}
+			w.Write([]byte(`{"data":{"total_actual_cost":1}}`))
+		default:
+			t.Error("unexpected source call", req.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	session := upstream.Session{Platform: upstream.PlatformSub2API, BaseURL: server.URL}
+	site := &upstream.Site{ID: "site", Name: "Provider", UserID: "u1", AdminAccountID: "w1", Platform: upstream.PlatformSub2API, Session: &session}
+	svc := NewService(r, fixtureSessions{session}, fixtureSites{site}, fixtureWorkspaces{})
+	accounts := []Account{{ID: "7", Name: "A", Endpoint: "http://fixture", Eligible: true, Multiplier: "1"}, {ID: "8", Name: "B", Endpoint: "http://fixture", Eligible: true, Multiplier: "1"}}
+	if err := r.SaveInventory(ctx, "w1", accounts); err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range accounts {
+		key := []string{"9", "10"}[i]
+		if err := r.Bind(ctx, "w1", Binding{AccountID: a.ID, SiteID: "site"}, Key{ID: key, Name: "K" + key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := dayText(time.Now().AddDate(0, 0, -1))
+	id, err := r.SubmitSummary(ctx, "u1", "w1", SummaryRequest{Start: day, End: day})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-time.Hour)
+	original := []SummaryRow{{ID: "7", Accounts: []SummaryAccount{{ID: "7", Name: "A"}}, SiteID: "site", KeyID: "9", Status: "success", Client: &Aggregate{Amount: strptr("2"), FetchedAt: oldTime}, Upstream: &Aggregate{Amount: strptr("1"), FetchedAt: oldTime}, Profit: strptr("1")}, {ID: "8", Accounts: []SummaryAccount{{ID: "8", Name: "B"}}, SiteID: "site", KeyID: "10", Status: "success", Client: &Aggregate{Amount: strptr("5"), FetchedAt: oldTime}, Upstream: &Aggregate{Amount: strptr("2"), FetchedAt: oldTime}, Profit: strptr("3")}}
+	r.DB.Exec(ctx, `UPDATE reconciliation_summary_queries SET status='running' WHERE id=$1`, id)
+	if err = r.saveSummary(ctx, "w1", id, original, "success", "", 2); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.Summary(ctx, "u1", "w1", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := SummaryRequest{Start: day, End: day, AccountID: "7", BaseQueryID: id}
+	child, err := r.SubmitSummary(ctx, "u1", "w1", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := r.SubmitSummary(ctx, "u1", "w1", request)
+	if err != nil || again != child {
+		t.Fatal("row refresh not coalesced", err)
+	}
+	svc.tickSummaries(ctx)
+	got, err := r.Summary(ctx, "u1", "w1", child)
+	if err != nil || got.Status != "success" || got.AccountID != "" || got.Total != 1 || got.Completed != 1 || got.Result.BaseQueryID != id || got.Result.RefreshAccountID != "7" || len(got.Result.Rows) != 2 {
+		t.Fatalf("bad child: %+v %v", got, err)
+	}
+	if got.Result.Totals.Profit == nil || *got.Result.Totals.Profit != "5.000000000000" {
+		t.Fatal("combined totals not recalculated", got.Result.Totals)
+	}
+	if !reflect.DeepEqual(before.Result.Rows[1], got.Result.Rows[1]) {
+		t.Fatal("unrelated saved row was changed")
+	}
+	after, _ := r.Summary(ctx, "u1", "w1", id)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("original snapshot overwritten")
+	}
+	if len(calls) != 4 {
+		t.Fatal("row refresh fetched unrelated data", calls)
+	}
+	for _, change := range []SummaryRequest{{Start: day, End: day, AccountID: "not-in-parent", BaseQueryID: id}, {Start: dayText(time.Now()), End: dayText(time.Now()), AccountID: "7", BaseQueryID: id}} {
+		if _, err = r.SubmitSummary(ctx, "u1", "w1", change); err == nil {
+			t.Fatal("invalid row refresh accepted")
+		}
+	}
+	if _, err = r.SubmitSummary(ctx, "u2", "w2", request); err == nil {
+		t.Fatal("foreign snapshot reused")
+	}
+	// A key reassignment cannot mix new costs into an old combined-key snapshot.
+	if err = r.Bind(ctx, "w1", Binding{AccountID: "7", SiteID: "site"}, Key{ID: "10", Name: "K10"}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := r.SubmitSummary(ctx, "u1", "w1", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := len(calls)
+	svc.tickSummaries(ctx)
+	failed, _ := r.Summary(ctx, "u1", "w1", next)
+	if failed.Status != "failed" || !strings.Contains(failed.Error, "绑定关系") || len(calls) != count+1 || failed.Result.Totals.Profit != nil {
+		t.Fatal("changed key group was queried or treated as valid", failed)
+	}
+	if !reflect.DeepEqual(before.Result.Rows[1], failed.Result.Rows[1]) {
+		t.Fatal("failure changed other row")
 	}
 }

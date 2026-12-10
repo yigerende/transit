@@ -154,5 +154,5 @@ export interface ChannelSummaryRow {
 export interface SavedSummary {
  id: number; start: string; end: string; accountId: string; status: string
  requestedAt: string; startedAt: string | null; finishedAt: string | null; completed: number; total: number; error: string
- result: { rows: ChannelSummaryRow[]; totals: {revenue: string | null; cost: string | null; profit: string | null; margin: string | null; complete: number; rows: number; estimate: boolean} }
+ result: { baseQueryId?: number; refreshAccountId?: string; rows: ChannelSummaryRow[]; totals: {revenue: string | null; cost: string | null; profit: string | null; margin: string | null; complete: number; rows: number; estimate: boolean} }
 }
