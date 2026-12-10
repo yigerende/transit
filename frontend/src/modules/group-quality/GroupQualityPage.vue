@@ -191,7 +191,7 @@ function onSaved(monitor: Monitor) {
           <div v-else class="selection-empty"><Search :size="28" /><p>换个关键词试试</p></div>
         </div>
       </div>
-      <p v-if="board?.cards.length" class="board-footnote">统计来自各项保留历史中最近最多 60 次检测。请求异常不计入糖果和鹈鹕的有效判定分母；历史包含手动检测。</p>
+      <p v-if="board?.cards.length" class="board-footnote">统计来自各项保留历史中最近最多 60 次检测。糖果和鹈鹕汇总仅将红色未通过计为问题，其余记录均计入正常；检测条和详情保留原始结果，历史包含手动检测。</p>
       <p class="quality-attribution">糖果与鹈鹕检测由 <a href="https://manxue.ai" target="_blank" rel="noopener noreferrer">manxue.ai</a> 提供</p>
     </div>
     <MonitorForm v-if="edit" :monitor="edit" @close="edit = undefined" @saved="onSaved" />

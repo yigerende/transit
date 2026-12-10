@@ -3,7 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Activity, Candy, Feather, Settings2, Trash2, Play, LoaderCircle, ArrowUpRight, ScanLine } from 'lucide-vue-next'
 import type { Card, CheckKind, Sample } from './types'
 import { kinds, labels, modeLabels } from './types'
-import { samplesFor, verdictRate, healthAverage, resultLabel, timeLabel, busy } from './stats'
+import { samplesFor, qualityNormalRate, healthAverage, resultLabel, timeLabel, busy } from './stats'
 import { getSample } from './api'
 import { qualityPreviewDocument } from '../admin/utils/qualityHistory'
 import ArtworkThumbnail from './ArtworkThumbnail.vue'
@@ -14,10 +14,10 @@ const isPublic = computed(() => props.token != null)
 const activeKind = ref<CheckKind>('health')
 const average = computed(() => healthAverage(props.card))
 const qualityKinds = ['candy', 'pelican'] as const
-const rates = computed(() => ({ candy: verdictRate(samplesFor(props.card, 'candy')), pelican: verdictRate(samplesFor(props.card, 'pelican')) }))
+const rates = computed(() => ({ candy: qualityNormalRate(samplesFor(props.card, 'candy')), pelican: qualityNormalRate(samplesFor(props.card, 'pelican')) }))
 const history = computed(() => samplesFor(props.card, activeKind.value).slice(0, 60).reverse())
 const latest = computed(() => history.value.at(-1))
-const errors = computed(() => props.card.history.filter(s => s.result === 'error').length)
+const healthErrors = computed(() => props.card.history.filter(s => s.kind === 'health' && s.result === 'error').length)
 const icons = { health: Activity, candy: Candy, pelican: Feather }
 const shortTime = (time?: string) => time ? new Date(time).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' }) : '—'
 
@@ -82,10 +82,10 @@ watch(() => `${artworkVisible.value}:${artwork.value.map(s => s.id).join(',')}`,
       <div class="quality-instruments">
         <section v-for="kind in qualityKinds" :key="kind" class="quality-instrument" :class="kind">
           <div class="quality-dial"><svg viewBox="0 0 42 42" aria-hidden="true"><circle cx="21" cy="21" r="17" class="dial-track" /><circle cx="21" cy="21" r="17" pathLength="100" class="dial-value" :stroke-dasharray="`${rates[kind].percent || 0} 100`" /></svg><component :is="icons[kind]" :size="19" /></div>
-          <div><h3>{{ kind === 'candy' ? '糖果答题' : '鹈鹕创作' }}<span>API</span></h3><p>{{ rates[kind].passed }} / {{ rates[kind].total }} 次有效判定<span v-if="rates[kind].errors"> · {{ rates[kind].errors }} 次异常</span></p></div>
+          <div><h3>{{ kind === 'candy' ? '糖果答题' : '鹈鹕创作' }}<span>API</span></h3><p>{{ rates[kind].normal }} / {{ rates[kind].total }} 次正常<span v-if="rates[kind].failed"> · {{ rates[kind].failed }} 次未通过</span></p></div>
           <strong>{{ rates[kind].percent ?? '—' }}<small v-if="rates[kind].percent != null">%</small></strong>
         </section>
-        <div class="sampling-note"><span class="signal-dot" />{{ card.monitor.enabled && kinds.some(k => card.monitor[k].enabled) ? '自动观测已开启' : '当前为手动观测' }}<span>{{ errors }} 次请求异常</span></div>
+        <div class="sampling-note"><span class="signal-dot" />{{ card.monitor.enabled && kinds.some(k => card.monitor[k].enabled) ? '自动观测已开启' : '当前为手动观测' }}<span v-if="healthErrors">{{ healthErrors }} 次探活请求异常</span></div>
       </div>
     </div>
 
