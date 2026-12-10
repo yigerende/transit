@@ -816,7 +816,7 @@ onBeforeUnmount(() => {
                   min="1"
                   step="1"
                   required
-              /></label>
+              /><small v-if="field === 'historyDays'">{{ t(`${p}.historyDaysHint`) }}</small></label>
             </div>
           </section>
         </div>

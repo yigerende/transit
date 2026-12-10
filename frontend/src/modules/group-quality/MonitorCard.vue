@@ -8,7 +8,7 @@ import { getSample } from './api'
 import { qualityPreviewDocument } from '../admin/utils/qualityHistory'
 import ArtworkThumbnail from './ArtworkThumbnail.vue'
 
-const props = defineProps<{ card: Card; token?: string; saving?: boolean }>()
+const props = defineProps<{ card: Card; token?: string; saving?: boolean; showTps?: boolean }>()
 const emit = defineEmits<{ edit: []; remove: []; run: [kind: CheckKind]; detail: [sample: Sample] }>()
 const isPublic = computed(() => props.token != null)
 const activeKind = ref<CheckKind>('health')
@@ -80,7 +80,7 @@ watch(() => `${artworkVisible.value}:${artwork.value.map(s => s.id).join(',')}`,
         <div class="chart-caption"><span>{{ trend.length ? shortTime(trend[0]?.sample.startedAt) : '等待第一轮采样' }}</span><span>{{ trend.length ? '最近 24 次 · ' + shortTime(trend.at(-1)?.sample.startedAt) : '检测完成后绘制响应曲线' }}</span></div>
       </section>
       <div class="quality-instruments">
-        <div class="quality-instrument tps-instrument" title="近7天同分组同模型的最近日志；各条输出 Token ÷ 总耗时（含首字等待）后取算术平均，缓存60秒">
+        <div v-if="!isPublic || showTps !== false" class="quality-instrument tps-instrument" title="近7天同分组同模型的最近日志；各条输出 Token ÷ 总耗时（含首字等待）后取算术平均，缓存60秒">
           <div class="quality-dial"><Activity :size="20" /></div>
           <div><h3>平均输出 TPS</h3><p>{{ card.tps?.samples ?? 0 }} / {{ card.monitor.tpsSampleCount || 10 }} 条有效日志<span v-if="card.tps?.error"> · {{ card.tps.error }}</span><span v-else-if="card.tps?.loading"> · 读取中</span></p></div>
           <strong>{{ card.tps?.average == null ? '—' : card.tps.average.toFixed(1) }}<small>tok/s</small></strong>

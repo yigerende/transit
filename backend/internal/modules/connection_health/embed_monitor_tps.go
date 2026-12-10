@@ -64,7 +64,10 @@ func calculateTPS(rows []map[string]any, count int) EmbedTPSResult {
 			break
 		}
 		output, duration := sampleNumber(row["output_tokens"]), sampleNumber(row["duration_ms"])
-		if output <= 0 || duration <= 0 || sampleNumber(row["image_count"]) > 0 || sampleNumber(row["video_count"]) > 0 || row["request_type"] == "live" {
+		// Match Sub2API usage-list eligibility and output-rate calculation.
+		requestType, _ := row["request_type"].(string)
+		validType := requestType == "" || requestType == "sync" || requestType == "stream" || requestType == "ws_v2" || requestType == "cyber"
+		if output <= 0 || duration <= 0 || math.IsNaN(output) || math.IsInf(output, 0) || math.IsNaN(duration) || math.IsInf(duration, 0) || sampleNumber(row["image_count"]) > 0 || sampleNumber(row["image_output_tokens"]) > 0 || row["billing_mode"] == "image" || !validType {
 			continue
 		}
 		rate := output / (duration / 1000)

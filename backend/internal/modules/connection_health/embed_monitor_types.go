@@ -87,6 +87,7 @@ func (m *EmbedMonitor) validate() error {
 }
 
 type EmbedBoardSettings struct {
+	ShowTPS           *bool    `json:"showTps"`
 	Title             string   `json:"title"`
 	Enabled           bool     `json:"enabled"`
 	Token             string   `json:"token"`
@@ -120,6 +121,7 @@ type EmbedMonitorCard struct {
 }
 
 type EmbedMonitorBoard struct {
+	ShowTPS   bool               `json:"showTps"`
 	Title     string             `json:"title"`
 	Cards     []EmbedMonitorCard `json:"cards"`
 	UpdatedAt time.Time          `json:"updatedAt"`

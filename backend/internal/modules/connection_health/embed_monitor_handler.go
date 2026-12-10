@@ -165,7 +165,9 @@ func (s *EmbedMonitorService) servePublic(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if board, ok := out.(EmbedMonitorBoard); ok {
-		s.attachTPS(user, workspace, &board)
+		if board.ShowTPS {
+			s.attachTPS(user, workspace, &board)
+		}
 		out = board
 	}
 	httpjson.Write(w, 200, out)

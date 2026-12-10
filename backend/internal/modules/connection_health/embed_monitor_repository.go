@@ -30,7 +30,7 @@ func (r *embedMonitorRepository) settings(ctx context.Context, user, workspace s
 	if err != nil {
 		return out, err
 	}
-	err = r.db.QueryRow(ctx, `SELECT title,enabled,token,ARRAY(SELECT id FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND published ORDER BY sort_order,created_at,id),history_limit FROM embed_group_monitor_boards WHERE user_id=$1 AND admin_account_id=$2`, user, workspace).Scan(&out.Title, &out.Enabled, &out.Token, &out.VisibleMonitorIDs, &out.HistoryLimit)
+	err = r.db.QueryRow(ctx, `SELECT title,enabled,token,ARRAY(SELECT id FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND published ORDER BY sort_order,created_at,id),history_limit,show_tps FROM embed_group_monitor_boards WHERE user_id=$1 AND admin_account_id=$2`, user, workspace).Scan(&out.Title, &out.Enabled, &out.Token, &out.VisibleMonitorIDs, &out.HistoryLimit, &out.ShowTPS)
 	return out, err
 }
 
@@ -124,7 +124,12 @@ func (r *embedMonitorRepository) monitor(ctx context.Context, user, workspace, i
 }
 
 func (r *embedMonitorRepository) board(ctx context.Context, user, workspace, title string, public bool) (EmbedMonitorBoard, error) {
-	out := EmbedMonitorBoard{Title: title, Cards: []EmbedMonitorCard{}, UpdatedAt: time.Now()}
+	out := EmbedMonitorBoard{Title: title, ShowTPS: true, Cards: []EmbedMonitorCard{}, UpdatedAt: time.Now()}
+	if public {
+		if err := r.db.QueryRow(ctx, `SELECT COALESCE((SELECT show_tps FROM embed_group_monitor_boards WHERE user_id=$1 AND admin_account_id=$2),true)`, user, workspace).Scan(&out.ShowTPS); err != nil {
+			return out, err
+		}
+	}
 	rows, err := r.db.Query(ctx, `SELECT config FROM embed_group_monitors WHERE user_id=$1 AND admin_account_id=$2 AND (NOT $3 OR published) ORDER BY sort_order,created_at,id`, user, workspace, public)
 	if err != nil {
 		return out, err

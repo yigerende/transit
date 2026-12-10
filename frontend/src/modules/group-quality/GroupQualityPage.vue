@@ -62,7 +62,7 @@ async function openSharing() {
   await perform(async () => {
     const [config, currentBoard] = await Promise.all([getSettings(), getBoard()])
     ++loadVersion; loading.value = false
-    board.value = currentBoard; settings.value = config; savedHistoryLimit.value = config.historyLimit; sharing.value = true; planRefresh()
+    board.value = currentBoard; settings.value = { ...config, showTps: config.showTps !== false }; savedHistoryLimit.value = config.historyLimit; sharing.value = true; planRefresh()
   })
 }
 async function updateSharing(rotate = false) {
@@ -187,7 +187,7 @@ function onSaved(monitor: Monitor) {
           <div class="rail-footnote"><Radio :size="15" /><p>分组与模型独立采样<br>点击目录切换观测对象</p></div>
         </aside>
         <div class="observation-content">
-          <template v-if="selectedCard"><MonitorCard :key="`${selectedCard.monitor.id}:${selectedCard.monitor.targetRevision || ''}`" :card="selectedCard" :token="token" :saving="saving || sorting" @edit="edit = selectedCard!.monitor" @remove="remove(selectedCard!.monitor)" @run="kind => run(selectedCard!.monitor.id, kind)" @detail="sample => detail = sample" /></template>
+          <template v-if="selectedCard"><MonitorCard :key="`${selectedCard.monitor.id}:${selectedCard.monitor.targetRevision || ''}`" :card="selectedCard" :token="token" :show-tps="board.showTps" :saving="saving || sorting" @edit="edit = selectedCard!.monitor" @remove="remove(selectedCard!.monitor)" @run="kind => run(selectedCard!.monitor.id, kind)" @detail="sample => detail = sample" /></template>
           <div v-else class="selection-empty"><Search :size="28" /><p>换个关键词试试</p></div>
         </div>
       </div>
@@ -201,6 +201,7 @@ function onSaved(monitor: Monitor) {
         <div class="history-cleanup"><strong>检测历史</strong><p>清空当前工作区所有分组检测项的探活、糖果和鹈鹕历史及作品，保留分组、模型、自动检测和嵌入配置。正在运行和后续检测会继续产生新记录。</p><button type="button" class="clear-history" :disabled="saving" @click="clearAllHistory"><Trash2 :size="14" />一键清空检测历史</button></div>
         <div class="history-retention"><label>每类历史保留条数<input v-model.number="settings.historyLimit" type="number" min="1" max="1000" step="1" :disabled="saving"></label><p>每个检测项的探活、糖果、鹈鹕分别保留最近指定条数（1–1000，默认 60）。超过数量自动删除最早记录及作品；调小后保存立即清理。页面最多展示最近 60 次。</p></div>
         <label>展示标题<input v-model="settings.title" maxlength="120"></label><label class="check-label"><input v-model="settings.enabled" type="checkbox">开启嵌入展示</label>
+        <div class="history-retention"><label class="check-label"><input v-model="settings.showTps" type="checkbox" :disabled="saving">显示 TPS</label><p>关闭后，公开嵌入页隐藏平均输出 TPS；管理页仍可查看。保存后，已打开的嵌入页在下次刷新时生效。</p></div>
         <fieldset class="visibility-picker" :disabled="saving">
           <legend>向用户展示的检测项</legend>
           <p>仅展示勾选项的检测结果与作品。新建检测项默认不公开，勾选后保存生效。</p>

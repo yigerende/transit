@@ -278,7 +278,7 @@ func (s *EmbedMonitorService) saveSettings(ctx context.Context, user, workspace 
 				return current, err
 			}
 		}
-		if _, err = tx.Exec(ctx, `UPDATE embed_group_monitor_boards SET title=$3,enabled=$4,history_limit=COALESCE($5::integer,history_limit) WHERE user_id=$1 AND admin_account_id=$2`, user, workspace, current.Title, current.Enabled, in.HistoryLimit); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE embed_group_monitor_boards SET title=$3,enabled=$4,history_limit=COALESCE($5::integer,history_limit),show_tps=COALESCE($6::boolean,show_tps) WHERE user_id=$1 AND admin_account_id=$2`, user, workspace, current.Title, current.Enabled, in.HistoryLimit, in.ShowTPS); err != nil {
 			return current, err
 		}
 		if in.HistoryLimit != nil {
