@@ -29,6 +29,9 @@ export interface ReconciliationAccount {
   note: string
 }
 export interface BillingSite {
+  balance?: string | null
+  balanceUpdatedAt?: string | null
+  balanceStale?: boolean
   id: string
   name: string
   url: string
@@ -146,6 +149,7 @@ export async function exportBilling(query: URLSearchParams) {
 
 export interface AggregateAmount { amount: string | null; requests: number | null; accountCost: string | null; fetchedAt: string; basis: string }
 export interface ChannelSummaryRow {
+ upstreamBalance?: { amount: string | null; updatedAt: string | null; stale: boolean }
  id: string; accounts: Array<{id: string; name: string; groups: string; multiplier: string}>
  siteId: string; siteName: string; platform: string; keyId: string; keyName: string
  client: AggregateAmount | null; upstream: AggregateAmount | null

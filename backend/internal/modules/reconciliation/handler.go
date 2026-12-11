@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"transithub/backend/internal/modules/upstream"
 	"transithub/backend/internal/shared/authctx"
 )
 
@@ -66,10 +67,25 @@ func (h *Handler) state(w http.ResponseWriter, r *http.Request) {
 	}
 	list := []map[string]any{}
 	for _, site := range h.Service.Sites.ListForAccount(r.Context(), user, workspace) {
-		list = append(list, map[string]any{"id": site.ID, "name": site.Name, "url": site.BaseURL, "platform": site.Platform, "status": site.Status})
+		list = append(list, billingSiteView(site))
 	}
 	value["sites"] = list
 	respond(w, 200, value)
+}
+
+// Reuse cached upstream-management metrics. Reading reconciliation state must
+// never trigger source requests or modify saved billing snapshots.
+func billingSiteView(site upstream.Response) map[string]any {
+	var balance *string
+	var updated *string
+	if site.Metrics.Balance.Value != nil {
+		balance = decimal(json.Number(strconv.FormatFloat(*site.Metrics.Balance.Value, 'f', -1, 64)))
+	}
+	if site.LastSyncedAt != nil && *site.LastSyncedAt > 0 {
+		value := time.UnixMilli(*site.LastSyncedAt).UTC().Format(time.RFC3339Nano)
+		updated = &value
+	}
+	return map[string]any{"id": site.ID, "name": site.Name, "url": site.BaseURL, "platform": site.Platform, "status": site.Status, "balance": balance, "balanceUpdatedAt": updated, "balanceStale": site.Status == upstream.StatusError}
 }
 func reportQuery(r *http.Request) ReportQuery {
 	q := r.URL.Query()

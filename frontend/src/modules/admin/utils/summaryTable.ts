@@ -1,6 +1,6 @@
-import type { ChannelSummaryRow, SavedSummary } from '../api/reconciliation'
+import type { BillingSite, ChannelSummaryRow, SavedSummary } from '../api/reconciliation'
 
-export type SummarySortKey = 'account' | 'upstream' | 'requests' | 'revenue' | 'cost' | 'profit' | 'margin' | 'readTime'
+export type SummarySortKey = 'account' | 'upstream' | 'requests' | 'revenue' | 'cost' | 'balance' | 'profit' | 'margin' | 'readTime'
 export type SummarySortDirection = 'asc' | 'desc'
 const unit = 10n ** 12n
 export function summaryDecimal(value: unknown): bigint | null {
@@ -25,6 +25,7 @@ function sortValue(row:ChannelSummaryRow,key:SummarySortKey): string|number|bigi
   case 'requests':return row.client?.requests??null
   case 'revenue':return summaryDecimal(row.client?.amount)
   case 'cost':return summaryDecimal(row.upstream?.amount)
+  case 'balance':return summaryDecimal(row.upstreamBalance?.amount)
   case 'profit':return summaryDecimal(row.profit)
   case 'margin':return summaryDecimal(row.margin)
   case 'readTime':{const value=summaryReadTime(row);return value?Date.parse(value):null}
@@ -79,7 +80,16 @@ export function parseSummarySort(raw: string | null): SummarySortPreference {
  if(!raw)return fallback
  try{
   const value=JSON.parse(raw)
-  if(value?.version!==1 || !['account','upstream','requests','revenue','cost','profit','margin','readTime'].includes(value.key) || !['asc','desc'].includes(value.direction))return fallback
+  if(value?.version!==1 || !['account','upstream','requests','revenue','cost','balance','profit','margin','readTime'].includes(value.key) || !['asc','desc'].includes(value.direction))return fallback
   return {key:value.key,direction:value.direction}
  }catch{return fallback}
+}
+
+
+export function attachCachedBalances(rows: ChannelSummaryRow[], sites: BillingSite[]): ChannelSummaryRow[] {
+ const byID = new Map(sites.map(site => [site.id, site]))
+ return rows.map(row => {
+  const site = byID.get(row.siteId)
+  return { ...row, upstreamBalance: { amount: site?.balance ?? null, updatedAt: site?.balanceUpdatedAt ?? null, stale: site?.balanceStale ?? false } }
+ })
 }

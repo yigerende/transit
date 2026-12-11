@@ -52,9 +52,21 @@ test('zero revenue, loss and New API reporting basis remain explicit',()=>{
 })
 
 test('last chosen sort survives a storage round trip and is scoped by workspace',()=>{
- for(const key of ['account','upstream','requests','revenue','cost','profit','margin','readTime'])for(const direction of ['asc','desc']){
+ for(const key of ['account','upstream','requests','revenue','cost','balance','profit','margin','readTime'])for(const direction of ['asc','desc']){
   assert.deepEqual(api.parseSummarySort(JSON.stringify({version:1,key,direction})),{key,direction})
  }
  assert.notEqual(api.summarySortStorageKey('workspace-a'),api.summarySortStorageKey('workspace-b'))
  for(const value of [null,'{broken',JSON.stringify({version:2,key:'cost',direction:'asc'}),JSON.stringify({version:1,key:'unknown',direction:'desc'}),JSON.stringify({version:1,key:'cost',direction:'bad'})])assert.deepEqual(api.parseSummarySort(value),{key:'account',direction:'asc'})
+})
+
+test('cached balances are shared by site, never change saved rows or profit',()=>{
+ const data=[row('1','10','2'),row('2','5','3'),row('3','1','1',{siteId:'b'})]
+ const before=JSON.stringify(data),totals=api.summaryVisibleTotals(data)
+ const sites=[{id:'a',balance:'12.34',balanceUpdatedAt:'2026-12-11T01:00:00Z',balanceStale:false},{id:'b',balance:'0',balanceUpdatedAt:'2026-12-11T02:00:00Z',balanceStale:true}]
+ const view=api.attachCachedBalances(data,sites)
+ assert.equal(view[0].upstreamBalance.amount,'12.34');assert.equal(view[1].upstreamBalance.amount,'12.34');assert.equal(view[2].upstreamBalance.amount,'0')
+ assert.equal(view[2].upstreamBalance.stale,true);assert.equal(JSON.stringify(data),before);assert.deepEqual(api.summaryVisibleTotals(view),totals)
+ assert.deepEqual(api.sortSummaryRows(view,'balance','desc').map(r=>r.id),['1','2','3'])
+ assert.deepEqual(api.sortSummaryRows(view,'balance','asc').map(r=>r.id),['3','1','2'])
+ assert.equal(api.attachCachedBalances(data,[])[0].upstreamBalance.amount,null)
 })
