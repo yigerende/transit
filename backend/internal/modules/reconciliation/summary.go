@@ -39,6 +39,7 @@ type SummaryAccount struct {
 	Multiplier string `json:"multiplier"`
 }
 type Aggregate struct {
+	Segments    int       `json:"segments,omitempty"`
 	Amount      *string   `json:"amount"`
 	Requests    *int64    `json:"requests"`
 	AccountCost *string   `json:"accountCost"`
@@ -165,15 +166,7 @@ func (c *Client) Aggregate(ctx context.Context, session upstream.Session, side, 
 		q.Set("api_key_id", keyID)
 	}
 	if session.Platform == upstream.PlatformNewAPI {
-		a, b, err := validateDates(start, end)
-		if err != nil {
-			return result, err
-		}
-		if strings.TrimSpace(keyName) == "" {
-			return result, errors.New("上游Key名称为空，不能安全限定统计范围")
-		}
-		path = "/api/log/self/stat"
-		q = url.Values{"type": {"2"}, "token_name": {keyName}, "start_timestamp": {strconv.FormatInt(a.Unix(), 10)}, "end_timestamp": {strconv.FormatInt(b.AddDate(0, 0, 1).Unix()-1, 10)}}
+		return c.newAPIAggregate(ctx, session, keyName, start, end, 30*time.Second, nil)
 	}
 	data, err := c.get(ctx, session, path+"?"+q.Encode(), side == "client", "")
 	if err != nil {
@@ -183,23 +176,13 @@ func (c *Client) Aggregate(ctx context.Context, session upstream.Session, side, 
 	if inner, ok := data["data"].(map[string]any); ok {
 		d = inner
 	}
-	if session.Platform == upstream.PlatformNewAPI {
-		if session.QuotaPerUnit <= 0 {
-			return result, errors.New("上游额度换算单位未确认")
-		}
-		result.Amount = divide(d["quota"], json.Number(strconv.FormatFloat(session.QuotaPerUnit, 'f', -1, 64)))
-		// New API's statistics endpoint sums type=consume even when type=refund is
-		// requested. Never subtract a second identical query or claim a net charge.
-		result.Basis = "consumption_excludes_refunds"
-	} else {
-		result.Amount = decimal(d["total_actual_cost"])
-		if _, ok := d["total_requests"]; ok {
-			n := number(d["total_requests"])
-			result.Requests = &n
-		}
-		if side == "client" {
-			result.AccountCost = decimal(d["total_account_cost"])
-		}
+	result.Amount = decimal(d["total_actual_cost"])
+	if _, ok := d["total_requests"]; ok {
+		n := number(d["total_requests"])
+		result.Requests = &n
+	}
+	if side == "client" {
+		result.AccountCost = decimal(d["total_account_cost"])
 	}
 	if result.Amount == nil {
 		return result, errors.New("汇总接口未返回实扣金额，不以0代替")
@@ -549,9 +532,22 @@ func (s *Service) runSummary(parent context.Context, user, workspace string, id 
 					row.Error = strings.TrimSpace(row.Error + " 上游Key不存在或名称不唯一，不能汇总")
 				} else {
 					row.KeyName = keyName
-					call, stop := context.WithTimeout(ctx, time.Duration(cfg.QueryTimeout)*time.Second)
-					agg, e := s.Client.Aggregate(call, *site.Session, "upstream", "", a.KeyID, keyName, q.Start, q.End)
-					stop()
+					var agg Aggregate
+					var e error
+					if site.Platform == upstream.PlatformNewAPI {
+						baseNote := row.Note
+						progress := func(done, total int) error {
+							row.Note = baseNote + fmt.Sprintf(" 上游分段汇总：%d / %d 小时。", done, total)
+							return s.Repo.saveSummary(ctx, workspace, id, rows, "running", "", completed)
+						}
+						if e = progress(0, newAPIHourCount(q.Start, q.End, time.Now())); e == nil {
+							agg, e = s.Client.newAPIAggregate(ctx, *site.Session, keyName, q.Start, q.End, time.Duration(cfg.QueryTimeout)*time.Second, progress)
+						}
+					} else {
+						call, stop := context.WithTimeout(ctx, time.Duration(cfg.QueryTimeout)*time.Second)
+						agg, e = s.Client.Aggregate(call, *site.Session, "upstream", "", a.KeyID, keyName, q.Start, q.End)
+						stop()
+					}
 					if e != nil {
 						row.Error = strings.TrimSpace(row.Error + " 上游：" + e.Error())
 					} else {

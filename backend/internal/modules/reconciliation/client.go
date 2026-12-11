@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -20,13 +21,14 @@ import (
 )
 
 type Client struct {
-	HTTP      *http.Client
-	adminGate chan struct{}
-	lastAdmin time.Time
+	HTTP          *http.Client
+	adminGate     chan struct{}
+	lastAdmin     time.Time
+	statsInterval time.Duration
 }
 
 func NewClient() *Client {
-	return &Client{adminGate: make(chan struct{}, 1), HTTP: &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &Client{adminGate: make(chan struct{}, 1), statsInterval: 200 * time.Millisecond, HTTP: &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 3 || req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
 			return errors.New("cross-origin billing redirect rejected")
 		}
@@ -87,13 +89,26 @@ func (c *Client) get(ctx context.Context, session upstream.Session, path string,
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, errors.New("billing endpoint unavailable or timed out")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, errBillingQueryTimeout
+		}
+		return nil, errors.New("账单接口网络连接失败")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout {
+		return nil, errBillingQueryTimeout
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("billing endpoint HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024+1))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || len(body) > 32*1024*1024 {
 		return nil, errors.New("billing response too large or unreadable")
 	}
@@ -104,10 +119,10 @@ func (c *Client) get(ctx context.Context, session upstream.Session, path string,
 		return nil, errors.New("billing endpoint returned invalid JSON")
 	}
 	if success, ok := value["success"].(bool); ok && !success {
-		return nil, errors.New("upstream rejected billing query; check login permissions")
+		return nil, billingRejection(value)
 	}
 	if code, ok := value["code"]; ok && text(code) != "0" && text(code) != "200" && text(code) != "" {
-		return nil, errors.New("upstream rejected billing query")
+		return nil, billingRejection(value)
 	}
 	return value, nil
 }

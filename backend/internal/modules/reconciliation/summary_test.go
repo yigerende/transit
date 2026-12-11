@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,9 @@ func TestAggregateEndpointsAreScopedReadOnlyAndExact(t *testing.T) {
 			}
 			w.Write([]byte(`{"data":{"total_actual_cost":0,"total_requests":0}}`))
 		case "/api/log/self/stat":
-			if q.Get("token_name") != "key" || q.Get("type") != "2" || q.Get("start_timestamp") != "1796745600" || q.Get("end_timestamp") != "1796831999" {
+			first, _ := strconv.ParseInt(q.Get("start_timestamp"), 10, 64)
+			last, _ := strconv.ParseInt(q.Get("end_timestamp"), 10, 64)
+			if q.Get("token_name") != "key" || q.Get("type") != "2" || first < 1796745600 || last > 1796831999 || last-first != 3599 {
 				t.Error("New API date/key scope", q)
 			}
 			w.Write([]byte(`{"success":true,"data":{"quota":12345,"rpm":999,"tpm":9999}}`))
@@ -45,6 +48,7 @@ func TestAggregateEndpointsAreScopedReadOnlyAndExact(t *testing.T) {
 	}))
 	defer server.Close()
 	c := NewClient()
+	c.statsInterval = 0
 	session := upstream.Session{BaseURL: server.URL, Platform: upstream.PlatformSub2API}
 	a, err := c.Aggregate(context.Background(), session, "client", "7", "", "", "2026-12-09", "2026-12-09")
 	if err != nil || a.Amount == nil || *a.Amount != "0.027495000000" || a.AccountCost == nil || *a.AccountCost != "0.014805000000" {
@@ -57,10 +61,10 @@ func TestAggregateEndpointsAreScopedReadOnlyAndExact(t *testing.T) {
 	session.Platform = upstream.PlatformNewAPI
 	session.QuotaPerUnit = 500000
 	a, err = c.Aggregate(context.Background(), session, "upstream", "", "9", "key", "2026-12-09", "2026-12-09")
-	if err != nil || a.Amount == nil || *a.Amount != "0.024690000000" || a.Requests != nil || a.Basis != "consumption_excludes_refunds" {
+	if err != nil || a.Amount == nil || *a.Amount != "0.592560000000" || a.Requests != nil || a.Basis != "consumption_excludes_refunds" {
 		t.Fatal(a, err)
 	}
-	if len(paths) != 3 {
+	if len(paths) != 26 || a.Segments != 24 {
 		t.Fatal(paths)
 	}
 }
